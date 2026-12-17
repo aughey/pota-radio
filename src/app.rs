@@ -277,7 +277,6 @@ pub fn App() -> impl IntoView {
     let sent = RwSignal::new("599".to_string());
     let received = RwSignal::new("599".to_string());
     let notes = RwSignal::new(String::new());
-    let qso_time = RwSignal::new(b::utc());
     let radio = Radio {
         connected: RwSignal::new(false),
         busy: RwSignal::new(false),
@@ -374,7 +373,6 @@ pub fn App() -> impl IntoView {
         sent.set(rst.into());
         received.set(rst.into());
         notes.set(String::new());
-        qso_time.set(b::utc());
         if let (Some(lon), Some(lat)) = (spot.longitude, spot.latitude) {
             b::focus_spot(lon, lat);
         }
@@ -557,7 +555,7 @@ pub fn App() -> impl IntoView {
             notice.set("Enter your callsign in Radio & station before logging".into());
             return;
         }
-        let timestamp = qso_time.get_untracked();
+        let timestamp = b::utc();
         if domain::worked(&contacts.get_untracked(), &spot, &timestamp[..10]) {
             notice.set("Already logged this station, park, band and mode on this UTC day".into());
             return;
@@ -746,15 +744,15 @@ pub fn App() -> impl IntoView {
                                     let ref_link = format!("https://pota.app/#/park/{}", s.reference);
                                     let comments = s.comments.clone().unwrap_or_default();
                                     let park = s.park().to_string(); let freq = s.hz().map(mhz).unwrap_or_default();
-                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><div class="operator-lookup"><p class="fine-print" role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong class="operator-name">{info.name}</strong><p>{info.qth}</p><p>{[info.license_status, info.license_class].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ")}</p><p>{if info.home_grid.is_empty() { String::new() } else { format!("Home grid: {}", info.home_grid) }}</p><small>"Home-call record: "{info.callsign}" · "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}" ↗"</a></small></div> })}</div><p class="selected-park">{park}</p><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
+                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><div class="operator-lookup"><p class="fine-print" role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong class="operator-name">{info.name}</strong><p>{info.qth}</p><p>{[info.license_status, info.license_class].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ")}</p><p>{if info.home_grid.is_empty() { String::new() } else { format!("Home grid: {}", info.home_grid) }}</p><small>"Home-call record: "{info.callsign}" · "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}" ↗"</a></small></div> })}</div><div class="selected-park"><span>{park}</span><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a></div><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
                                 }
                             }}
                         </section>
 
-                        <section class="contact-panel"><div class="section-label"><span>"02 / MAKE IT A CONTACT"</span><span>"UTC"</span></div><div class="contact-time"><span>"Contact time"</span><strong>{move || qso_time.get().get(11..19).unwrap_or("").to_string()}</strong><button title="Set contact time to now" on:click=move |_| qso_time.set(b::utc())>"Now ↻"</button></div>
+                        <section class="contact-panel">
                             <div class="reports"><label>"RST sent"<input maxlength="8" prop:value=move || sent.get() on:input=move |e| sent.set(event_target_value(&e))/></label><label>"RST received"<input maxlength="8" prop:value=move || received.get() on:input=move |e| received.set(event_target_value(&e))/></label></div>
                             <label class="notes-label">"Notes"<span class="note-prefix">{move || selected.get().map(|spot| format!("POTA {}", spot.reference)).unwrap_or_else(|| "POTA · select a station".into())}</span><input aria-label="Notes" placeholder="Additional notes…" prop:value=move || notes.get() on:input=move |e| notes.set(event_target_value(&e))/></label>
-                            <button class="primary full" disabled=move || selected.get().is_none() || !log_readable.get() || radio.busy.get() on:click=log_contact>"＋ Log contact"</button><p class="fine-print">"Logs the selected spot’s frequency and mode. Confirm your exchange before saving."</p>
+                            <button class="primary full" disabled=move || selected.get().is_none() || !log_readable.get() || radio.busy.get() on:click=log_contact>"＋ Log contact"</button><p class="fine-print">"Uses submission time (UTC) and the selected spot’s frequency and mode."</p>
                         </section>
 
                         <section class="radio-panel"><details><summary>"Radio & station"<span>"IC-718 / CI-V"</span></summary><label>"Your callsign"<input placeholder="e.g. W9ABC" maxlength="20" prop:value=move || settings.get().call on:input=move |e| settings.update(|s| s.call = event_target_value(&e).to_uppercase())/></label><div class="radio-settings"><label>"Baud rate"<select disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().baud.to_string() on:change=move |e| { if let Ok(value) = event_target_value(&e).parse() { settings.update(|s| s.baud = value); } }>{pota_radio::rig::BAUD_RATES.iter().map(|baud| view! { <option value=baud.to_string()>{baud.to_string()}</option> }).collect_view()}</select></label><label>"CI-V hex"<input maxlength="4" disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().address on:input=move |e| settings.update(|s| s.address = event_target_value(&e).to_uppercase())/></label></div>

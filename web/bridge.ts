@@ -39,7 +39,7 @@ let currentSpots: any[] = [];
 let choose: (id: string) => void;
 const colors: Record<string, string> = {
   CW: "#f1b95b",
-  SSB: "#75cfad",
+  SSB: "#75a1cf",
   FT8: "#a7b5fa",
   FT4: "#a7b5fa",
 };
@@ -52,9 +52,9 @@ const layer = new VectorLayer({
     return new Style({
       image: new Circle({
         radius: selected ? 12 : 8,
-        fill: new Fill({ color: spot.worked ? "#889590" : color }),
+        fill: new Fill({ color: spot.worked ? "#889095" : color }),
         stroke: new Stroke({
-          color: selected ? "#fff" : "#183d32",
+          color: selected ? "#fff" : "#182a3d",
           width: selected ? 3 : 2,
         }),
       }),
@@ -62,7 +62,7 @@ const layer = new VectorLayer({
         text: spot.activator,
         offsetY: -21,
         font: "600 12px system-ui",
-        fill: new Fill({ color: "#15352a" }),
+        fill: new Fill({ color: "#152435" }),
         stroke: new Stroke({ color: "#ffffffef", width: 4 }),
       }),
       zIndex: selected ? 100 : 1,
