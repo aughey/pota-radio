@@ -1,5 +1,6 @@
 import { initPaneLayout } from "./pane-layout.js";
 import { stationPathLayer, updateStationPath } from "./station-map";
+import { initSelectedStationCard, updateSelectedStationCard } from "./selected-station-card";
 export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
 import View from "ol/View.js";
@@ -86,6 +87,7 @@ export function initMap(callback: (id: string) => void) {
     view: new View({ center: fromLonLat([-96, 38]), zoom: 4 }),
     controls: undefined,
   });
+  initSelectedStationCard(map);
   map.on("singleclick", (event) => {
     // At shared parks, repeated clicks cycle through all activators at the point.
     const hits = map
@@ -141,6 +143,9 @@ export function fitMap() {
 }
 export function showStationPath(homeGrid: string, json: string) {
   return updateStationPath(map, homeGrid, JSON.parse(json));
+}
+export function showSelectedStationCard(json: string) {
+  updateSelectedStationCard(map, JSON.parse(json));
 }
 
 export async function fetchSpots() {

@@ -14,6 +14,8 @@ extern "C" {
     pub fn fit_map();
     #[wasm_bindgen(js_name = showStationPath)]
     pub fn show_station_path(home_grid: &str, json: &str) -> String;
+    #[wasm_bindgen(js_name = showSelectedStationCard)]
+    pub fn show_selected_station_card(json: &str);
     #[wasm_bindgen(catch, js_name = fetchSpots)]
     pub async fn fetch_spots() -> Result<JsValue, JsValue>;
     pub fn download(name: &str, text: &str);

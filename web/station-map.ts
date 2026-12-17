@@ -32,19 +32,9 @@ function square(grid: any, longitude: number) {
   source.addFeature(feature);
 }
 
-function fitPath(map: Map) {
-  // Reserve space for the fixed header and side panes when the viewport allows.
-  let left = 50, right = 50;
-  if (innerWidth > 1100) {
-    document.querySelectorAll<HTMLElement>(".floating-pane:not(.collapsed)").forEach(pane => {
-      const rect = pane.getBoundingClientRect();
-      if (rect.right < innerWidth / 2) left = Math.max(left, rect.right + 80);
-      if (rect.left > innerWidth / 2) right = Math.max(right, innerWidth - rect.left + 80);
-    });
-  }
-  if (innerWidth - left - right < 240) { left = 40; right = 40; }
+function panTo(map: Map, coordinate: number[]) {
   map.getView().cancelAnimations();
-  map.getView().fit(source.getExtent(), { padding: [100, right, 90, left], maxZoom: 11, duration: 400 });
+  map.getView().animate({ center: fromLonLat(coordinate), duration: 400 });
 }
 
 export function updateStationPath(map: Map, homeValue: string, spot: any) {
@@ -57,7 +47,7 @@ export function updateStationPath(map: Map, homeValue: string, spot: any) {
   let message = "";
   if (!home) {
     message = homeValue.trim() ? "Enter a valid 4, 6 or 8 character home grid." : "Set your home grid in Radio & station to show the path.";
-    if (target) map.getView().animate({ center: fromLonLat(target.center), duration: 300 });
+    if (target) panTo(map, target.center);
   } else {
     square(home, home.center[0]);
     marker(home.center, `Home · ${home.grid}`, "#2366a2");
@@ -76,10 +66,11 @@ export function updateStationPath(map: Map, homeValue: string, spot: any) {
       source.addFeature(midpoint);
       const destination = arc.coordinates.at(-1)!;
       square(target, destination[0]);
-      marker(destination, `${spot.activator} · ${target.grid}`, "#c58e3d");
+      marker(destination, "", "#c58e3d");
       message = `${home.grid} → ${target.grid} · ${distance} (grid centres)`;
+      panTo(map, arc.coordinates[64]);
     }
-    fitPath(map);
+    if (!target) panTo(map, home.center);
   }
   previousMessage = message;
   return message;

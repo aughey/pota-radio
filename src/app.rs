@@ -579,6 +579,35 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| {
+        if !ready.get() {
+            return;
+        }
+        let card = selected.get().map(|selected| {
+            let latest = spots
+                .get()
+                .into_iter()
+                .filter(|spot| {
+                    spot.activator == selected.activator
+                        && spot.reference == selected.reference
+                        && spot.hz() == selected.hz()
+                        && spot.mode == selected.mode
+                })
+                .max_by(|a, b| a.spot_time.cmp(&b.spot_time));
+            let spot = latest.as_ref().unwrap_or(&selected);
+            let mut value = serde_json::to_value(spot).unwrap();
+            value["age"] = spot_age(spot, clock.get()).into();
+            value["operatorName"] = operator
+                .get()
+                .map(|info| info.name)
+                .unwrap_or_default()
+                .into();
+            value["lookupStatus"] = lookup_status.get().into();
+            value
+        });
+        b::show_selected_station_card(&serde_json::to_string(&card).unwrap());
+    });
+
+    Effect::new(move |_| {
         decoded.track();
         pending.track();
         if decoder_loaded.get() {

@@ -1379,3 +1379,34 @@ td { padding-top: 10px; padding-bottom: 10px; }
 
 .path-summary { margin: 0 0 8px; font: 10px/1.5 var(--mono); color: #426584; overflow-wrap: anywhere; }
 .path-summary:empty { display: none; }
+
+.selected-station-card {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  width: 230px;
+  padding: 10px 13px;
+  border: 2px solid #286aa4;
+  border-radius: 8px;
+  background: #fffffff7;
+  color: #183e64;
+  box-shadow: 0 4px 18px #102b2340;
+  text-align: center;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.selected-station-card::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: calc(50% - 7px);
+  width: 12px;
+  height: 12px;
+  border-top: 2px solid #286aa4;
+  border-left: 2px solid #286aa4;
+  background: #fff;
+  transform: rotate(45deg);
+}
+.selected-station-card strong { font: 600 19px var(--mono); }
+.selected-station-card-name { font-size: 12px; line-height: 1.35; }
+.selected-station-card-age { font: 10px var(--mono); color: #526f89; }
