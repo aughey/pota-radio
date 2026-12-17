@@ -1,4 +1,5 @@
 import { initPaneLayout } from "./pane-layout.js";
+import { stationPathLayer, updateStationPath } from "./station-map";
 export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
 import View from "ol/View.js";
@@ -81,7 +82,7 @@ export function initMap(callback: (id: string) => void) {
   initPaneLayout();
   map = new Map({
     target: "park-map",
-    layers: [new TileLayer({ source: new OSM(), preload: 0 }), layer],
+    layers: [new TileLayer({ source: new OSM(), preload: 0 }), layer, stationPathLayer],
     view: new View({ center: fromLonLat([-96, 38]), zoom: 4 }),
     controls: undefined,
   });
@@ -138,9 +139,8 @@ export function fitMap() {
         duration: 350,
       });
 }
-export function focusSpot(lon: number, lat: number) {
-  if (Number.isFinite(lon) && Number.isFinite(lat))
-    map.getView().animate({ center: fromLonLat([lon, lat]), duration: 300 });
+export function showStationPath(homeGrid: string, json: string) {
+  return updateStationPath(map, homeGrid, JSON.parse(json));
 }
 
 export async function fetchSpots() {

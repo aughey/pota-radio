@@ -20,6 +20,7 @@ struct Settings {
     mode: String,
     region: String,
     audio_input: String,
+    home_grid: String,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct AudioDevice {
@@ -50,6 +51,7 @@ impl Default for Settings {
             mode: "All modes".into(),
             region: "world".into(),
             audio_input: String::new(),
+            home_grid: String::new(),
         }
     }
 }
@@ -268,6 +270,7 @@ pub fn App() -> impl IntoView {
     let contacts = RwSignal::new(initial_log);
     let spots = RwSignal::new(Vec::<Spot>::new());
     let selected = RwSignal::new(None::<Spot>);
+    let station_path = RwSignal::new(String::new());
     let operator = RwSignal::new(None::<OperatorInfo>);
     let lookup_status = RwSignal::new(String::new());
     let lookup_generation = RwSignal::new(0u64);
@@ -402,9 +405,6 @@ pub fn App() -> impl IntoView {
         sent.set(rst.into());
         received.set(rst.into());
         notes.set(String::new());
-        if let (Some(lon), Some(lat)) = (spot.longitude, spot.latitude) {
-            b::focus_spot(lon, lat);
-        }
         selected.set(Some(spot.clone()));
         if settings.get_untracked().auto_tune && radio.connected.get_untracked() {
             radio.tune(spot);
@@ -567,6 +567,15 @@ pub fn App() -> impl IntoView {
                 }
             }
         });
+    });
+
+    Effect::new(move |_| {
+        if ready.get() {
+            station_path.set(b::show_station_path(
+                &settings.get().home_grid,
+                &serde_json::to_string(&selected.get()).unwrap(),
+            ));
+        }
     });
 
     Effect::new(move |_| {
@@ -792,13 +801,13 @@ pub fn App() -> impl IntoView {
                             }}
                         </section>
 
-                        <section class="contact-panel">
+                        <section class="contact-panel"><p class="path-summary" role="status">{move || station_path.get()}</p>
                             <div class="reports"><label>"RST sent"<input maxlength="8" prop:value=move || sent.get() on:input=move |e| sent.set(event_target_value(&e))/></label><label>"RST received"<input maxlength="8" prop:value=move || received.get() on:input=move |e| received.set(event_target_value(&e))/></label></div>
                             <label class="notes-label">"Notes"<span class="note-prefix">{move || selected.get().map(|spot| format!("POTA {}", spot.reference)).unwrap_or_else(|| "POTA · select a station".into())}</span><input aria-label="Notes" placeholder="Additional notes…" prop:value=move || notes.get() on:input=move |e| notes.set(event_target_value(&e))/></label>
                             <button class="primary full" disabled=move || selected.get().is_none() || !log_readable.get() || radio.busy.get() on:click=log_contact>"＋ Log contact"</button><p class="fine-print">"Uses submission time (UTC) and the selected spot’s frequency and mode."</p>
                         </section>
 
-                        <section class="radio-panel"><details><summary>"Radio & station"<span>"IC-718 / CI-V"</span></summary><label>"Your callsign"<input placeholder="e.g. W9ABC" maxlength="20" prop:value=move || settings.get().call on:input=move |e| settings.update(|s| s.call = event_target_value(&e).to_uppercase())/></label><div class="radio-settings"><label>"Baud rate"<select disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().baud.to_string() on:change=move |e| { if let Ok(value) = event_target_value(&e).parse() { settings.update(|s| s.baud = value); } }>{pota_radio::rig::BAUD_RATES.iter().map(|baud| view! { <option value=baud.to_string()>{baud.to_string()}</option> }).collect_view()}</select></label><label>"CI-V hex"<input maxlength="4" disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().address on:input=move |e| settings.update(|s| s.address = event_target_value(&e).to_uppercase())/></label></div>
+                        <section class="radio-panel"><details><summary>"Radio & station"<span>"IC-718 / CI-V"</span></summary><label>"Your callsign"<input placeholder="e.g. W9ABC" maxlength="20" prop:value=move || settings.get().call on:input=move |e| settings.update(|s| s.call = event_target_value(&e).to_uppercase())/></label><label>"Home grid square"<input aria-label="Home grid square" placeholder="e.g. EM48 or EM48ss" maxlength="8" spellcheck="false" prop:value=move || settings.get().home_grid on:input=move |e| settings.update(|s| s.home_grid = event_target_value(&e).trim().to_uppercase())/></label><p class="fine-print">"4, 6 or 8 Maidenhead characters. Paths use grid centres."</p><div class="radio-settings"><label>"Baud rate"<select disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().baud.to_string() on:change=move |e| { if let Ok(value) = event_target_value(&e).parse() { settings.update(|s| s.baud = value); } }>{pota_radio::rig::BAUD_RATES.iter().map(|baud| view! { <option value=baud.to_string()>{baud.to_string()}</option> }).collect_view()}</select></label><label>"CI-V hex"<input maxlength="4" disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().address on:input=move |e| settings.update(|s| s.address = event_target_value(&e).to_uppercase())/></label></div>
                             <button class="secondary full" disabled=move || radio.busy.get() || station_starting.get() || !b::serial_supported() on:click=move |_| {
                                 if radio.connected.get_untracked() {
                                     radio.busy.set(true);

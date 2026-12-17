@@ -1376,3 +1376,6 @@ td { padding-top: 10px; padding-bottom: 10px; }
 .spot-time { white-space: nowrap; font-size: 9px; }
 .filters label:has(select[aria-label="Region"]) { min-width: 0; }
 .filters select[aria-label="Region"] { max-width: 100%; }
+
+.path-summary { margin: 0 0 8px; font: 10px/1.5 var(--mono); color: #426584; overflow-wrap: anywhere; }
+.path-summary:empty { display: none; }

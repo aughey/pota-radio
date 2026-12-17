@@ -21,6 +21,10 @@ pub struct Spot {
     pub latitude: Option<f64>,
     #[serde(default)]
     pub longitude: Option<f64>,
+    #[serde(default)]
+    pub grid4: Option<String>,
+    #[serde(default)]
+    pub grid6: Option<String>,
 }
 
 pub const BANDS: &[(&str, u64, u64)] = &[

@@ -12,8 +12,8 @@ extern "C" {
     pub fn update_map(json: &str, selected: &str);
     #[wasm_bindgen(js_name = fitMap)]
     pub fn fit_map();
-    #[wasm_bindgen(js_name = focusSpot)]
-    pub fn focus_spot(lon: f64, lat: f64);
+    #[wasm_bindgen(js_name = showStationPath)]
+    pub fn show_station_path(home_grid: &str, json: &str) -> String;
     #[wasm_bindgen(catch, js_name = fetchSpots)]
     pub async fn fetch_spots() -> Result<JsValue, JsValue>;
     pub fn download(name: &str, text: &str);
