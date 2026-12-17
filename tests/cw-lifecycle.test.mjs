@@ -5,6 +5,9 @@ import { readFile } from "node:fs/promises";
 let moduleId = 0;
 async function setup({ failDeviceRefresh = false } = {}) {
   const contexts = [];
+  const workers = [];
+  const nodes = [];
+  const events = [];
   const track = {
     stopped: false,
     onended: null,
@@ -29,7 +32,12 @@ async function setup({ failDeviceRefresh = false } = {}) {
   globalThis.document = { baseURI: "http://localhost/", addEventListener() {} };
   globalThis.addEventListener = () => {};
   globalThis.Worker = class {
+    constructor() {
+      this.messages = [];
+      workers.push(this);
+    }
     postMessage(message) {
+      this.messages.push(message);
       if (message.type === "load")
         queueMicrotask(() => this.onmessage({ data: { type: "ready" } }));
     }
@@ -60,6 +68,7 @@ async function setup({ failDeviceRefresh = false } = {}) {
   globalThis.AudioWorkletNode = class {
     constructor() {
       this.port = { close() {} };
+      nodes.push(this);
     }
     connect() {}
     disconnect() {}
@@ -71,8 +80,9 @@ async function setup({ failDeviceRefresh = false } = {}) {
   const api = await import(
     `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${moduleId++}`
   );
+  api.initDecoder((event) => events.push(JSON.parse(event)));
   await api.mountDecoder();
-  return { api, contexts, track };
+  return { api, contexts, track, workers, nodes, events };
 }
 
 test("startup failure keeps the original error and closes its context only once", async () => {
@@ -83,6 +93,37 @@ test("startup failure keeps the original error and closes its context only once"
     assert.equal(track.stopped, true);
     await api.stopAudio();
     assert.equal(contexts[0].closeCalls, 1);
+  } finally {
+    api.stopDecoder();
+  }
+});
+
+test("changing station clears committed and pending copy without reopening audio or accepting stale results", async () => {
+  const { api, contexts, track, workers, nodes, events } = await setup();
+  try {
+    await api.startAudio("");
+    const worker = workers[0];
+    const start = worker.messages.find((message) => message.type === "start");
+    const publish = (epoch, text, pending = "") => worker.onmessage({
+      data: { type: "text", id: start.id, epoch, text, pending },
+    });
+    publish(0, "OLD CALL", "CQ");
+    nodes[0].port.onmessage({ data: { sequence: 12, samples: new Float32Array(8) } });
+    api.clearDecoder();
+    assert.deepEqual(events.at(-1), { type: "text", text: "", pending: "" });
+    const reset = worker.messages.at(-1);
+    assert.equal(reset.epoch, 1);
+    assert.equal(reset.sequence, 13);
+    assert.equal(reset.rate, 48000);
+    const count = events.length;
+    publish(0, "STALE OLD CALL");
+    assert.equal(events.length, count);
+    publish(1, "NEW CALL", "DE");
+    assert.equal(events.at(-1).text, "NEW CALL");
+    assert.equal(events.at(-1).pending, "DE");
+    assert.equal(contexts.length, 1);
+    assert.equal(contexts[0].closeCalls, 0);
+    assert.equal(track.stopped, false);
   } finally {
     api.stopDecoder();
   }

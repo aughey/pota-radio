@@ -47,6 +47,7 @@ async function pump() {
       postMessage({
         type: "text",
         id: active.id,
+        epoch: active.epoch,
         text: active.text,
         pending: pending?.text || "",
       });
@@ -83,11 +84,12 @@ self.onmessage = async ({ data }) => {
       if (!session) throw new Error("Load the CW model first");
       turn = {
         id: data.id,
+        epoch: data.epoch,
         audio: new Float32Array(0),
         base: 0,
         total: 0,
         processed: 0,
-        sequence: 0,
+        sequence: data.sequence ?? 0,
         decoder: new Decoder(session, metadata),
         resampler: new Resampler(data.rate, metadata.sample_rate),
         text: "",

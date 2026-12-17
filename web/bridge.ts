@@ -22,6 +22,12 @@ import {
 } from "./serial-runtime.js";
 
 let map: Map;
+export function scrollCwTranscript() {
+  requestAnimationFrame(() => {
+    const transcript = document.querySelector<HTMLElement>(".cw-transcript");
+    if (transcript) transcript.scrollTop = transcript.scrollHeight;
+  });
+}
 export function revealSelectedStation() {
   requestAnimationFrame(() => {
     const list = document.querySelector<HTMLElement>(".spot-list");
@@ -202,6 +208,7 @@ export async function serialRead(ms: number) {
 
 export {
   initDecoder,
+  clearDecoder,
   mountDecoder,
   stopDecoder,
   startAudio,

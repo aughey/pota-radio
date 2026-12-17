@@ -51,7 +51,10 @@ export async function mountDecoder() {
             "Model ready · select your radio audio input and start listening",
         });
       } else if (data.type === "error") fail(data.message);
-      else if (data.type === "text" && session && data.id === session.id)
+      else if (
+        data.type === "text" && session &&
+        data.id === session.id && data.epoch === session.epoch
+      )
         emit(data);
     };
     instance.postMessage({ type: "load" });
@@ -102,13 +105,15 @@ export async function startAudio(device) {
     }
     const source = context.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(context, "pota-cw-microphone");
-    session = { id, context, stream, source, node };
-    worker.postMessage({ type: "start", id, rate: context.sampleRate });
+    session = { id, context, stream, source, node, epoch: 0, nextSequence: 0 };
+    worker.postMessage({ type: "start", id, epoch: 0, rate: context.sampleRate });
     node.port.onmessage = ({ data }) => {
-      if (session?.id === id)
+      if (session?.id === id) {
+        session.nextSequence = data.sequence + 1;
         worker?.postMessage({ type: "samples", id, ...data }, [
           data.samples.buffer,
         ]);
+      }
     };
     source.connect(node);
     node.connect(context.destination);
@@ -138,6 +143,21 @@ export async function startAudio(device) {
     }
     throw error;
   }
+}
+export function clearDecoder() {
+  if (session) {
+    // Reject inference already in flight for the previous station. Keep the
+    // microphone running and resume at its next absolute chunk sequence.
+    session.epoch++;
+    worker?.postMessage({
+      type: "start",
+      id: session.id,
+      epoch: session.epoch,
+      rate: session.context.sampleRate,
+      sequence: session.nextSequence,
+    });
+  }
+  emit({ type: "text", text: "", pending: "" });
 }
 export async function stopAudio(notify = true) {
   generation++;

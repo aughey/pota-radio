@@ -363,6 +363,16 @@ pub fn App() -> impl IntoView {
         if radio.busy.get_untracked() {
             return;
         }
+        if selected.get_untracked().is_none_or(|current| {
+            current.activator != spot.activator
+                || current.reference != spot.reference
+                || current.hz() != spot.hz()
+                || current.mode != spot.mode
+        }) {
+            b::clear_decoder();
+            decoded.set(String::new());
+            pending.set(String::new());
+        }
         let rst = if spot.mode == "CW" || spot.mode == "RTTY" {
             "599"
         } else if ["FT8", "FT4"].contains(&spot.mode.as_str()) {
@@ -537,6 +547,14 @@ pub fn App() -> impl IntoView {
                 }
             }
         });
+    });
+
+    Effect::new(move |_| {
+        decoded.track();
+        pending.track();
+        if decoder_loaded.get() {
+            b::scroll_cw_transcript();
+        }
     });
 
     let log_contact = move |_| {
