@@ -65,7 +65,7 @@ const layer = new VectorLayer({
         }),
       }),
       text: new Text({
-        text: spot.activator,
+        text: `${spot.activator}\n${spot.age || ""}`,
         offsetY: -21,
         font: "600 12px system-ui",
         fill: new Fill({ color: "#152435" }),

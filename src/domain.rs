@@ -39,7 +39,43 @@ pub const BANDS: &[(&str, u64, u64)] = &[
     ("70cm", 420_000_000, 450_000_000),
 ];
 
+pub const REGIONS: &[(&str, &str)] = &[
+    ("world", "Entire world"),
+    ("nearby", "US, Canada, Mexico & Caribbean"),
+];
+
+pub fn elapsed_age(milliseconds: f64) -> String {
+    if !milliseconds.is_finite() {
+        return "Unknown".into();
+    }
+    let seconds = (milliseconds.max(0.0) / 1000.0) as u64;
+    match seconds {
+        0..=59 => format!("{seconds}s ago"),
+        60..=3599 => format!("{}m ago", seconds / 60),
+        3600..=86399 => format!("{}h {}m ago", seconds / 3600, seconds % 3600 / 60),
+        _ => format!("{}d ago", seconds / 86400),
+    }
+}
+
+// Park programs, including Caribbean programs that retain radio prefixes.
+// Use the park reference rather than the operator's home callsign.
+const NEARBY_PROGRAMS: &[&str] = &[
+    "US", "CA", "MX", "PR", "VI", "AI", "AG", "AW", "BS", "BB", "BQ", "CU", "CW", "DM", "DO", "GD",
+    "GP", "HT", "JM", "KY", "KN", "LC", "MF", "MQ", "MS", "BL", "SX", "VC", "TT", "TC", "VG", "ZF",
+    "PJ2", "PJ7", "P4", "V2", "V4", "J3", "J6", "J7", "J8", "8P", "9Y", "C6", "VP2E", "VP2M",
+    "VP2V", "VP5",
+];
+
 impl Spot {
+    pub fn matches_region(&self, region: &str) -> bool {
+        region == "world"
+            || (region == "nearby"
+                && self.reference.split_once('-').is_some_and(|(program, _)| {
+                    NEARBY_PROGRAMS
+                        .iter()
+                        .any(|code| program.eq_ignore_ascii_case(code))
+                }))
+    }
     /// POTA frequencies are kHz; parse as decimal to preserve sub-kHz spots.
     pub fn hz(&self) -> Option<u64> {
         let khz: f64 = self.frequency.parse().ok()?;
@@ -186,6 +222,37 @@ mod tests {
         assert!(!s.matches("40m", "CW", ""));
         assert!(worked(&[contact()], &s, "2026-12-16"));
         assert!(!worked(&[contact()], &s, "2026-12-17"));
+    }
+    #[test]
+    fn region_filters_use_park_location_even_for_visiting_operators() {
+        let mut spot: Spot = serde_json::from_str(r#"{"spotId":1,"activator":"JA1ABC","frequency":"14062.5","mode":"CW","reference":"US-1234","spotTime":"2026-12-16T19:00:00"}"#).unwrap();
+        for program in [
+            "US", "CA", "MX", "PR", "VI", "CU", "JM", "BQ", "GP", "PJ2", "ZF", "V4", "TC",
+        ] {
+            spot.reference = format!("{program}-0001");
+            assert!(spot.matches_region("nearby"), "{program}");
+            assert!(spot.matches_region("world"));
+        }
+        spot.activator = "K1ABC".into();
+        for program in ["GB", "DE", "JP", "AU", "BR", "GU", "FR"] {
+            spot.reference = format!("{program}-0001");
+            assert!(!spot.matches_region("nearby"), "{program}");
+            assert!(spot.matches_region("world"));
+        }
+        spot.reference.clear();
+        assert!(!spot.matches_region("nearby"));
+        assert!(spot.matches_region("world"));
+    }
+    #[test]
+    fn ages_handle_boundaries_midnight_and_invalid_times() {
+        assert_eq!(elapsed_age(0.0), "0s ago");
+        assert_eq!(elapsed_age(-1000.0), "0s ago");
+        assert_eq!(elapsed_age(59000.0), "59s ago");
+        assert_eq!(elapsed_age(60000.0), "1m ago");
+        assert_eq!(elapsed_age(3599000.0), "59m ago");
+        assert_eq!(elapsed_age(3660000.0), "1h 1m ago");
+        assert_eq!(elapsed_age(86400000.0), "1d ago");
+        assert_eq!(elapsed_age(f64::NAN), "Unknown");
     }
     #[test]
     fn adif_has_utc_reference_frequency_and_submode() {

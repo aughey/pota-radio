@@ -18,6 +18,7 @@ struct Settings {
     auto_tune: bool,
     band: String,
     mode: String,
+    region: String,
     audio_input: String,
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -47,6 +48,7 @@ impl Default for Settings {
             auto_tune: true,
             band: "All bands".into(),
             mode: "All modes".into(),
+            region: "world".into(),
             audio_input: String::new(),
         }
     }
@@ -59,6 +61,14 @@ fn address(text: &str) -> Result<u8, String> {
 }
 fn mhz(hz: u64) -> String {
     format!("{:.4}", hz as f64 / 1e6)
+}
+fn spot_age(spot: &Spot, now: f64) -> String {
+    let utc = if spot.spot_time.ends_with('Z') {
+        spot.spot_time.clone()
+    } else {
+        format!("{}Z", spot.spot_time)
+    };
+    domain::elapsed_age(now - js_sys::Date::parse(&utc))
 }
 
 #[derive(Clone, Copy)]
@@ -233,6 +243,12 @@ pub fn App() -> impl IntoView {
     {
         restored.mode = "All modes".into();
     }
+    if !domain::REGIONS
+        .iter()
+        .any(|(value, _)| *value == restored.region)
+    {
+        restored.region = "world".into();
+    }
     let settings = RwSignal::new(restored);
     let (initial_log, log_ok) = match b::load(LOG_KEY) {
         Ok(Some(text)) => match serde_json::from_str::<Vec<Contact>>(&text) {
@@ -257,6 +273,7 @@ pub fn App() -> impl IntoView {
     let lookup_generation = RwSignal::new(0u64);
     let band = RwSignal::new(settings.get_untracked().band);
     let mode = RwSignal::new(settings.get_untracked().mode);
+    let region = RwSignal::new(settings.get_untracked().region);
     let search = RwSignal::new(String::new());
     let hide_worked = RwSignal::new(false);
     let fetching = RwSignal::new(false);
@@ -338,6 +355,7 @@ pub fn App() -> impl IntoView {
     let visible = Memo::new(move |_| {
         let band = band.get();
         let mode = mode.get();
+        let region = region.get();
         let search = search.get();
         let hide = hide_worked.get();
         let log = contacts.get();
@@ -354,6 +372,7 @@ pub fn App() -> impl IntoView {
                 ));
                 now - time <= 1_800_000.0
                     && s.matches(&band, &mode, &search)
+                    && s.matches_region(&region)
                     && (!hide || !domain::worked(&log, s, &day))
             })
             .collect::<Vec<_>>()
@@ -473,6 +492,7 @@ pub fn App() -> impl IntoView {
             .map(|s| {
                 let mut value = serde_json::to_value(s).unwrap();
                 value["worked"] = domain::worked(&log, s, &day).into();
+                value["age"] = spot_age(s, clock.get()).into();
                 value
             })
             .collect::<Vec<_>>();
@@ -730,22 +750,23 @@ pub fn App() -> impl IntoView {
                             <label class="search-field"><span>"⌕"</span><input aria-label="Search activators or parks" placeholder="Callsign, park or reference…" prop:value=move || search.get() on:input=move |e| search.set(event_target_value(&e))/></label>
                             <label><span class="sr-only">"Band"</span><select aria-label="Band" prop:value=move || band.get() on:change=move |e| { let value = event_target_value(&e); band.set(value.clone()); settings.update(|s| s.band = value); }><option>"All bands"</option><option value="EFHW">"EFHW · 40 / 20 / 15 / 10m"</option>{domain::BANDS.iter().map(|(band, _, _)| view! { <option value=*band>{*band}</option> }).collect_view()}</select></label>
                             <label><span class="sr-only">"Mode"</span><select aria-label="Mode" prop:value=move || mode.get() on:change=move |e| { let value = event_target_value(&e); mode.set(value.clone()); settings.update(|s| s.mode = value); }>{["All modes", "CW", "SSB", "FT8", "FT4", "RTTY", "AM", "FM"].into_iter().map(|mode| view! { <option>{mode}</option> }).collect_view()}</select></label>
+                            <label><span class="sr-only">"Region"</span><select aria-label="Region" prop:value=move || region.get() on:change=move |e| { let value = event_target_value(&e); region.set(value.clone()); settings.update(|s| s.region = value); }>{domain::REGIONS.iter().map(|(value, label)| view! { <option value=*value>{*label}</option> }).collect_view()}</select></label>
                             <button class="icon-button" title="Refresh live spots" disabled=move || fetching.get() on:click=move |_| refresh()>{move || if fetching.get() { "↻ …" } else { "↻ Refresh" }}</button>
                         </div>
                         <Show when=move || !feed_error.get().is_empty()><p class="feed-error" role="alert">{move || feed_error.get()}</p></Show>
                         <div class="spots-heading"><h2>"On the air "<span>{move || visible.get().len()}</span></h2><label class="checkbox"><input type="checkbox" prop:checked=move || hide_worked.get() on:change=move |e| hide_worked.set(event_target_checked(&e))/ >"Hide worked"</label><span class="feed-age">{move || last_refresh.get().map(|at| format!("Updated {}s ago", ((clock.get() - at) / 1000.0) as u64)).unwrap_or_else(|| "Waiting for live spots…".into())}</span></div>
                         <div class="spot-columns"><span>"ACTIVATOR / PARK"</span><span>"FREQUENCY"</span><span>"MODE"</span><span>"SPOTTED"</span></div>
                         <div class="spot-list">
-                            <Show when=move || visible.get().is_empty()><div class="empty-state"><strong>{move || if fetching.get() { "Listening for live spots…" } else { "No activators match this view" }}</strong><p>"Try another band or mode, or refresh the POTA feed."</p></div></Show>
+                            <Show when=move || visible.get().is_empty()><div class="empty-state"><strong>{move || if fetching.get() { "Listening for live spots…" } else { "No activators match this view" }}</strong><p>"Try another region, band or mode, or refresh the POTA feed."</p></div></Show>
                             <For each=move || visible.get() key=|s| s.spot_id children=move |spot| {
                                 let item = spot.clone(); let id = spot.spot_id; let check = spot.clone();
-                                let time = spot.spot_time.get(11..16).unwrap_or("--:--").to_string();
+                                let age_spot = spot.clone();
                                 let freq = spot.hz().map(mhz).unwrap_or_else(|| "Invalid".into());
                                 let park = format!("{} · {}", spot.reference, spot.park());
                                 let class = format!("mode-badge {}", spot.mode.to_lowercase());
                                 view! { <button class="spot-row" class:selected=move || selected.get().is_some_and(|s| s.spot_id == id) disabled=move || radio.busy.get() on:click=move |_| select(item.clone())>
                                     <span class="spot-identity"><strong>{spot.activator.clone()}<Show when=move || domain::worked(&contacts.get(), &check, &today())><em>"✓ WORKED"</em></Show></strong><small title=park.clone()>{park.clone()}</small></span>
-                                    <span class="frequency">{freq}<small>{spot.band()}</small></span><span><span class=class>{spot.mode.clone()}</span></span><span class="spot-time">{time}<small>"UTC"</small></span>
+                                    <span class="frequency">{freq}<small>{spot.band()}</small></span><span><span class=class>{spot.mode.clone()}</span></span><span class="spot-time" title="Time since the latest POTA spot report">{move || spot_age(&age_spot, clock.get())}</span>
                                 </button> }
                             }/>
                         </div>
@@ -762,7 +783,11 @@ pub fn App() -> impl IntoView {
                                     let ref_link = format!("https://pota.app/#/park/{}", s.reference);
                                     let comments = s.comments.clone().unwrap_or_default();
                                     let park = s.park().to_string(); let freq = s.hz().map(mhz).unwrap_or_default();
-                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><div class="operator-lookup"><p class="fine-print" role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong class="operator-name">{info.name}</strong><p>{info.qth}</p><p>{[info.license_status, info.license_class].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ")}</p><p>{if info.home_grid.is_empty() { String::new() } else { format!("Home grid: {}", info.home_grid) }}</p><small>"Home-call record: "{info.callsign}" · "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}" ↗"</a></small></div> })}</div><div class="selected-park"><span>{park}</span><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a></div><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
+                                    let age_spot = s.clone();
+                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><div class="operator-lookup"><p class="fine-print" role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong class="operator-name">{info.name}</strong><p>{info.qth}</p><p>{[info.license_status, info.license_class].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ")}</p><p>{if info.home_grid.is_empty() { String::new() } else { format!("Home grid: {}", info.home_grid) }}</p><small>"Home-call record: "{info.callsign}" · "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}" ↗"</a></small></div> })}</div><div class="selected-park"><span>{park}</span><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a></div><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="station-age" title="Time since the latest POTA spot report, not a confirmed contact">"Last spotted "{move || {
+                                        let latest = spots.get().into_iter().filter(|spot| spot.activator == age_spot.activator && spot.reference == age_spot.reference && spot.hz() == age_spot.hz() && spot.mode == age_spot.mode).max_by(|a, b| a.spot_time.cmp(&b.spot_time));
+                                        spot_age(latest.as_ref().unwrap_or(&age_spot), clock.get())
+                                    }}</p><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
                                 }
                             }}
                         </section>
