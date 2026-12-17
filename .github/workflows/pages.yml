@@ -1,0 +1,74 @@
+name: Build and deploy Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Trunk and matching wasm-bindgen
+        run: |
+          cargo install --locked trunk --version 0.22.2
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Configure Pages
+        if: github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: Build Leptos CSR and verify bundled model assets
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+        run: |
+          base_path="$PAGES_BASE_PATH"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$REPOSITORY_NAME" != *.github.io ]]; then
+            base_path="/$REPOSITORY_NAME"
+          fi
+          npm run build:web
+          trunk build --release --locked --public-url "${base_path%/}/"
+          touch dist/.nojekyll
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

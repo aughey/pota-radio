@@ -1,0 +1,140 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Field Station · CW worker verification</title>
+<style>
+  body {
+    font: 16px system-ui;
+    max-width: 900px;
+    margin: 50px auto;
+    background: #f4f5ef;
+    color: #21452f;
+  }
+  pre {
+    white-space: pre-wrap;
+    padding: 24px;
+    background: white;
+    border: 1px solid #ccc;
+  }
+  button {
+    padding: 12px;
+  }
+</style>
+<h1>CW worker verification</h1>
+<p>
+  This uses generated 700 Hz Morse audio inside the worker. No microphone or
+  radio is opened.
+</p>
+<button id="run">Run continuous decoding check</button>
+<pre id="status">Ready</pre>
+<script type="module">
+  const status = document.getElementById("status");
+  const button = document.getElementById("run");
+  const alphabet = {
+    C: "-.-.",
+    Q: "--.-",
+    D: "-..",
+    E: ".",
+    K: "-.-",
+    1: ".----",
+    A: ".-",
+    B: "-...",
+    T: "-",
+    U: "..-",
+    5: ".....",
+    N: "-.",
+  };
+  function morse(text, rate) {
+    const unit = 1.2 / 20,
+      samples = [],
+      amplitude = 0.5;
+    function segment(duration, on) {
+      const count = Math.round(duration * rate);
+      for (let i = 0; i < count; i++) {
+        const envelope = Math.min(
+          1,
+          i / (rate * 0.005),
+          (count - i) / (rate * 0.005),
+        );
+        samples.push(
+          on
+            ? amplitude *
+                envelope *
+                Math.sin((2 * Math.PI * 700 * samples.length) / rate)
+            : 0,
+        );
+      }
+    }
+    segment(1, false);
+    for (const char of text) {
+      if (char === " ") {
+        segment(unit * 4, false);
+        continue;
+      }
+      for (const symbol of alphabet[char]) {
+        segment(unit * (symbol === "." ? 1 : 3), true);
+        segment(unit, false);
+      }
+      segment(unit * 2, false);
+    }
+    segment(5, false);
+    return new Float32Array(samples);
+  }
+  button.onclick = async () => {
+    button.disabled = true;
+    status.textContent = "Loading real DeepCW model…";
+    const worker = new Worker("/web/cw/cw-worker.js");
+    const audio = morse("CQ CQ DE K1ABC K1ABC CQ CQ DE K1ABC K1ABC TU", 16000);
+    let offset = 0,
+      sequence = 0,
+      timer,
+      started,
+      lastText = "",
+      loops = 0,
+      timeout;
+    function finish(message) {
+      clearInterval(timer);
+      clearTimeout(timeout);
+      worker.terminate();
+      status.textContent += "\n" + message;
+      button.disabled = false;
+    }
+    worker.onerror = (e) => finish("FAIL: " + e.message);
+    worker.onmessage = ({ data }) => {
+      if (data.type === "ready") {
+        started = performance.now();
+        worker.postMessage({ type: "start", id: 1, rate: 16000 });
+        status.textContent =
+          "Loaded. Sending 75 seconds of continuous generated CW at real-time speed…";
+        timer = setInterval(() => {
+          const end = Math.min(audio.length, offset + 1600);
+          const samples = audio.slice(offset, end);
+          offset = end;
+          worker.postMessage(
+            { type: "samples", id: 1, sequence: sequence++, samples },
+            [samples.buffer],
+          );
+          if (offset === audio.length) {
+            offset = 0;
+            loops++;
+          }
+          if (performance.now() - started >= 75000) {
+            const pass = /K1ABC/.test(lastText) && lastText.length > 40;
+            finish(
+              (pass ? "PASS" : "FAIL") +
+                `: duration > 60s, repeated call recognition ${pass}, transcript ${lastText.length} characters, audio cycles ${loops}`,
+            );
+          }
+        }, 100);
+      } else if (data.type === "text") {
+        lastText = data.text + data.pending;
+        status.textContent =
+          "Continuous capture " +
+          Math.floor((performance.now() - started) / 1000) +
+          "s\n" +
+          lastText;
+      } else if (data.type === "error") finish("FAIL: " + data.message);
+    };
+    timeout = setTimeout(() => finish("FAIL: timeout"), 120000);
+    worker.postMessage({ type: "load" });
+  };
+</script>

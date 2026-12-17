@@ -1,0 +1,210 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Spot {
+    pub spot_id: u64,
+    pub activator: String,
+    pub frequency: String,
+    pub mode: String,
+    pub reference: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub park_name: Option<String>,
+    pub spot_time: String,
+    #[serde(default)]
+    pub comments: Option<String>,
+    #[serde(default)]
+    pub location_desc: Option<String>,
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
+}
+
+pub const BANDS: &[(&str, u64, u64)] = &[
+    ("160m", 1_800_000, 2_000_000),
+    ("80m", 3_500_000, 4_000_000),
+    ("60m", 5_000_000, 5_500_000),
+    ("40m", 7_000_000, 7_300_000),
+    ("30m", 10_100_000, 10_150_000),
+    ("20m", 14_000_000, 14_350_000),
+    ("17m", 18_068_000, 18_168_000),
+    ("15m", 21_000_000, 21_450_000),
+    ("12m", 24_890_000, 24_990_000),
+    ("10m", 28_000_000, 29_700_000),
+    ("6m", 50_000_000, 54_000_000),
+    ("2m", 144_000_000, 148_000_000),
+    ("70cm", 420_000_000, 450_000_000),
+];
+
+impl Spot {
+    /// POTA frequencies are kHz; parse as decimal to preserve sub-kHz spots.
+    pub fn hz(&self) -> Option<u64> {
+        let khz: f64 = self.frequency.parse().ok()?;
+        (khz.is_finite() && khz > 0.0 && khz < 1e7).then(|| (khz * 1000.0).round() as u64)
+    }
+    pub fn band(&self) -> &'static str {
+        self.hz().map(band).unwrap_or("Other")
+    }
+    pub fn park(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.park_name.as_deref())
+            .unwrap_or("Unnamed park")
+    }
+    pub fn matches(&self, band_filter: &str, mode_filter: &str, search: &str) -> bool {
+        (band_filter == "All bands" || self.band() == band_filter)
+            && (mode_filter == "All modes" || self.mode.eq_ignore_ascii_case(mode_filter))
+            && format!(
+                "{} {} {} {}",
+                self.activator,
+                self.reference,
+                self.park(),
+                self.location_desc.as_deref().unwrap_or("")
+            )
+            .to_lowercase()
+            .contains(&search.to_lowercase())
+    }
+}
+
+pub fn band(hz: u64) -> &'static str {
+    BANDS
+        .iter()
+        .find(|(_, low, high)| (*low..=*high).contains(&hz))
+        .map(|b| b.0)
+        .unwrap_or("Other")
+}
+
+pub fn radio_mode(mode: &str, hz: u64) -> Result<crate::rig::Mode, String> {
+    use crate::rig::Mode;
+    match mode.to_ascii_uppercase().as_str() {
+        "CW" => Ok(Mode::Cw),
+        "SSB" => Ok(if hz < 10_000_000 {
+            Mode::Lsb
+        } else {
+            Mode::Usb
+        }),
+        "USB" => Ok(Mode::Usb),
+        "LSB" => Ok(Mode::Lsb),
+        "AM" => Ok(Mode::Am),
+        "RTTY" => Ok(Mode::Rtty),
+        "FT8" | "FT4" | "DATA" | "DIGITAL" | "PSK31" => Ok(Mode::Usb),
+        _ => Err(format!("Mode {mode} is not supported by the IC-718")),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Contact {
+    pub id: String,
+    pub call: String,
+    pub park: String,
+    pub park_name: String,
+    pub hz: u64,
+    pub mode: String,
+    pub utc: String,
+    pub rst_sent: String,
+    pub rst_received: String,
+    pub station_call: String,
+    pub notes: String,
+}
+
+pub fn worked(contacts: &[Contact], spot: &Spot, day: &str) -> bool {
+    contacts.iter().any(|c| {
+        c.call.eq_ignore_ascii_case(&spot.activator)
+            && c.park == spot.reference
+            && band(c.hz) == spot.band()
+            && c.mode.eq_ignore_ascii_case(&spot.mode)
+            && c.utc.starts_with(day)
+    })
+}
+
+fn field(name: &str, value: &str) -> String {
+    // UTF-8 field lengths are bytes; replace controls, retain non-ASCII park names.
+    let value: String = value.chars().filter(|c| !c.is_control()).collect();
+    format!("<{name}:{}>{value}", value.len())
+}
+
+pub fn adif(contacts: &[Contact]) -> String {
+    let mut out =
+        "Field Station POTA log\n<ADIF_VER:5>3.1.4<PROGRAMID:12>FieldStation<EOH>\n".to_string();
+    for c in contacts {
+        let date = c.utc.get(..10).unwrap_or("").replace('-', "");
+        let time = c.utc.get(11..19).unwrap_or("").replace(':', "");
+        let mode = if c.mode == "FT4" { "MFSK" } else { &c.mode };
+        for (key, val) in [
+            ("CALL", c.call.clone()),
+            ("STATION_CALLSIGN", c.station_call.clone()),
+            ("QSO_DATE", date),
+            ("TIME_ON", time),
+            ("FREQ", format!("{:.6}", c.hz as f64 / 1e6)),
+            ("BAND", band(c.hz).into()),
+            ("MODE", mode.into()),
+            ("RST_SENT", c.rst_sent.clone()),
+            ("RST_RCVD", c.rst_received.clone()),
+            ("SIG", "POTA".into()),
+            ("SIG_INFO", c.park.clone()),
+            ("POTA_REF", c.park.clone()),
+            ("COMMENT", c.notes.clone()),
+        ] {
+            out.push_str(&field(key, &val));
+        }
+        if c.mode == "FT4" {
+            out.push_str("<SUBMODE:3>FT4");
+        }
+        out.push_str("<EOR>\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn contact() -> Contact {
+        Contact {
+            id: "1".into(),
+            call: "K1ABC".into(),
+            park: "US-1234".into(),
+            park_name: "Park".into(),
+            hz: 14_062_500,
+            mode: "CW".into(),
+            utc: "2026-12-16T19:12:34.000Z".into(),
+            rst_sent: "599".into(),
+            rst_received: "579".into(),
+            station_call: "N0CALL".into(),
+            notes: "good copy".into(),
+        }
+    }
+    #[test]
+    fn pota_frequency_and_filters() {
+        let s: Spot = serde_json::from_str(r#"{"spotId":1,"activator":"K1ABC","frequency":"14062.5","mode":"CW","reference":"US-1234","name":"River park","spotTime":"2026-12-16T19:00:00"}"#).unwrap();
+        assert_eq!(s.hz(), Some(14_062_500));
+        assert!(s.matches("20m", "CW", "river"));
+        assert!(!s.matches("40m", "CW", ""));
+        assert!(worked(&[contact()], &s, "2026-12-16"));
+        assert!(!worked(&[contact()], &s, "2026-12-17"));
+    }
+    #[test]
+    fn adif_has_utc_reference_frequency_and_submode() {
+        let mut c = contact();
+        c.mode = "FT4".into();
+        let text = adif(&[c]);
+        for expected in [
+            "<QSO_DATE:8>20261216",
+            "<TIME_ON:6>191234",
+            "<FREQ:9>14.062500",
+            "<SIG_INFO:7>US-1234",
+            "<MODE:4>MFSK",
+            "<SUBMODE:3>FT4",
+        ] {
+            assert!(text.contains(expected), "{expected}: {text}");
+        }
+    }
+    #[test]
+    fn unsupported_modes_do_not_silently_tune() {
+        assert!(radio_mode("FM", 28_500_000).is_err());
+        assert_eq!(radio_mode("SSB", 7_200_000), Ok(crate::rig::Mode::Lsb));
+        assert_eq!(radio_mode("FT8", 7_074_000), Ok(crate::rig::Mode::Usb));
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "pota-radio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:web": "vite build && node scripts/copy-models.mjs",
+    "build": "npm run build:web && trunk build --release",
+    "dev": "npm run build:web && trunk serve --open",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "ol": "10.8.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.8"
+  }
+}

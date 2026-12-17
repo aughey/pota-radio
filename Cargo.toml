@@ -1,0 +1,25 @@
+[package]
+name = "pota-radio"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde_json = "1"
+leptos = { version = "0.8", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+gloo-timers = { version = "0.3", features = ["futures"] }
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "Element", "HtmlInputElement", "Event", "KeyboardEvent"] }
+
+[profile.release]
+opt-level = "s"
+lto = true

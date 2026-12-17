@@ -1,0 +1,726 @@
+use crate::browser as b;
+use leptos::prelude::*;
+use pota_radio::domain::{self, Contact, Spot};
+use pota_radio::rig::{Command, Mode};
+use serde::{Deserialize, Serialize};
+use wasm_bindgen::{JsCast, closure::Closure};
+use wasm_bindgen_futures::spawn_local;
+
+const LOG_KEY: &str = "field-station.contacts.v1";
+const SETTINGS_KEY: &str = "field-station.settings.v1";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    call: String,
+    baud: u32,
+    address: String,
+    auto_tune: bool,
+    band: String,
+    mode: String,
+    audio_input: String,
+}
+#[derive(Clone, Debug, Deserialize)]
+struct AudioDevice {
+    id: String,
+    label: String,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            call: String::new(),
+            baud: 19200,
+            address: "5E".into(),
+            auto_tune: true,
+            band: "All bands".into(),
+            mode: "All modes".into(),
+            audio_input: String::new(),
+        }
+    }
+}
+fn address(text: &str) -> Result<u8, String> {
+    u8::from_str_radix(text.trim().trim_start_matches("0x"), 16)
+        .ok()
+        .filter(|v| (1..=0x7f).contains(v))
+        .ok_or_else(|| "CI-V address must be 01–7F hex".into())
+}
+fn mhz(hz: u64) -> String {
+    format!("{:.4}", hz as f64 / 1e6)
+}
+
+#[derive(Clone, Copy)]
+struct Radio {
+    connected: RwSignal<bool>,
+    busy: RwSignal<bool>,
+    message: RwSignal<String>,
+    dial: RwSignal<Option<(u64, Mode)>>,
+    settings: RwSignal<Settings>,
+}
+impl Radio {
+    fn connect(self) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        spawn_local(async move {
+            let _ = self.connect_ready().await;
+        });
+    }
+    async fn connect_ready(self) -> Result<(), String> {
+        if self.connected.get_untracked() && b::serial_open() {
+            return Ok(());
+        }
+        if self.busy.get_untracked() {
+            return Err("Radio is busy".into());
+        }
+        let settings = self.settings.get_untracked();
+        let Ok(addr) = address(&settings.address) else {
+            self.message.set("CI-V address must be 01–7F hex".into());
+            return Err("CI-V address must be 01–7F hex".into());
+        };
+        self.busy.set(true);
+        self.message
+            .set("Opening the saved radio port, or choose an interface…".into());
+        let result = async {
+            b::connect_serial(settings.baud).await.map_err(b::error)?;
+            b::read_radio(addr).await
+        }
+        .await;
+        let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
+        self.finish(result, "Connected · radio read back").await;
+        let warning = b::radio_port_warning();
+        if outcome.is_ok() && !warning.is_empty() {
+            self.message.update(|text| {
+                text.push_str(" · ");
+                text.push_str(&warning);
+            });
+        }
+        outcome
+    }
+    fn tune(self, spot: Spot) {
+        if self.busy.get_untracked() {
+            self.message
+                .set("Radio is busy; select the station again when ready".into());
+            return;
+        }
+        if !self.connected.get_untracked() {
+            self.message
+                .set("Connect your radio to tune this station".into());
+            return;
+        }
+        let result = (|| {
+            let time = js_sys::Date::parse(&format!(
+                "{}{}",
+                spot.spot_time,
+                if spot.spot_time.ends_with('Z') {
+                    ""
+                } else {
+                    "Z"
+                }
+            ));
+            if !time.is_finite() || b::now() - time > 1_800_000.0 {
+                return Err(
+                    "This spot has expired. Select a current activator before tuning".into(),
+                );
+            }
+            let hz = spot.hz().ok_or("Invalid spot frequency")?;
+            let mode = domain::radio_mode(&spot.mode, hz)?;
+            let addr = address(&self.settings.get_untracked().address)?;
+            // Validate frequency against the actual IC-718 before issuing any command.
+            pota_radio::rig::Transaction::new(addr, Command::SetFrequency(hz))
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((hz, mode, addr))
+        })();
+        let (hz, mode, addr) = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.message.set(e);
+                return;
+            }
+        };
+        self.busy.set(true);
+        self.message.set(format!("Tuning {}…", spot.activator));
+        spawn_local(async move {
+            let result = async {
+                b::transaction(addr, Command::SetMode(mode)).await?;
+                b::transaction(addr, Command::SetFrequency(hz)).await?;
+                let actual = b::read_radio(addr).await?;
+                if actual != (hz, mode) {
+                    return Err(format!(
+                        "Readback differs: {} MHz {}. Check the radio",
+                        mhz(actual.0),
+                        actual.1
+                    ));
+                }
+                Ok(actual)
+            }
+            .await;
+            self.finish(result, &format!("Tuned to {} · verified", spot.activator))
+                .await;
+        });
+    }
+    async fn finish(self, result: Result<(u64, Mode), String>, success: &str) {
+        match result {
+            Ok(value) => {
+                self.dial.set(Some(value));
+                self.connected.set(true);
+                self.message.set(success.into());
+            }
+            Err(error) => {
+                let _ = b::disconnect_serial().await;
+                self.connected.set(false);
+                self.dial.set(None);
+                self.message.set(format!("Radio: {error}"));
+            }
+        }
+        self.busy.set(false);
+    }
+}
+
+#[component]
+fn FloatingPane(id: &'static str, title: &'static str, children: Children) -> impl IntoView {
+    view! {
+        <section class="floating-pane" id=id aria-label=title>
+            <header class="pane-header">
+                <button class="pane-drag" aria-label=format!("Move {title}") title="Drag to move · arrow keys to reposition"><span class="drag-grip">"⠿"</span>{title}</button>
+                <button class="pane-toggle" aria-controls=format!("{id}-body") aria-expanded="true" aria-label=format!("Collapse {title}")>"−"</button>
+            </header>
+            <div class="pane-body" id=format!("{id}-body")>{children()}</div>
+        </section>
+    }
+}
+
+#[component]
+pub fn App() -> impl IntoView {
+    let notice = RwSignal::new(String::new());
+    let restored = match b::load(SETTINGS_KEY) {
+        Ok(Some(text)) => serde_json::from_str::<Settings>(&text).unwrap_or_default(),
+        Ok(None) => Settings::default(),
+        Err(e) => {
+            notice.set(e);
+            Settings::default()
+        }
+    };
+    let mut restored = restored;
+    if address(&restored.address).is_err() {
+        restored.address = "5E".into();
+    }
+    if !pota_radio::rig::BAUD_RATES.contains(&restored.baud) {
+        restored.baud = 19200;
+    }
+    if restored.band != "All bands"
+        && !domain::BANDS
+            .iter()
+            .any(|(name, _, _)| *name == restored.band)
+    {
+        restored.band = "All bands".into();
+    }
+    if !["All modes", "CW", "SSB", "FT8", "FT4", "RTTY", "AM", "FM"]
+        .contains(&restored.mode.as_str())
+    {
+        restored.mode = "All modes".into();
+    }
+    let settings = RwSignal::new(restored);
+    let (initial_log, log_ok) = match b::load(LOG_KEY) {
+        Ok(Some(text)) => match serde_json::from_str::<Vec<Contact>>(&text) {
+            Ok(log) => (log, true),
+            Err(_) => {
+                notice.set("Saved log could not be read. Existing data has been preserved; logging is disabled until repaired.".into());
+                (Vec::new(), false)
+            }
+        },
+        Ok(None) => (Vec::new(), true),
+        Err(e) => {
+            notice.set(e);
+            (Vec::new(), false)
+        }
+    };
+    let log_readable = RwSignal::new(log_ok);
+    let contacts = RwSignal::new(initial_log);
+    let spots = RwSignal::new(Vec::<Spot>::new());
+    let selected = RwSignal::new(None::<Spot>);
+    let band = RwSignal::new(settings.get_untracked().band);
+    let mode = RwSignal::new(settings.get_untracked().mode);
+    let search = RwSignal::new(String::new());
+    let hide_worked = RwSignal::new(false);
+    let fetching = RwSignal::new(false);
+    let feed_error = RwSignal::new(String::new());
+    let last_refresh = RwSignal::new(None::<f64>);
+    let clock = RwSignal::new(b::now());
+    let ready = RwSignal::new(false);
+    let decoder_loaded = RwSignal::new(false);
+    let decoder_loading = RwSignal::new(false);
+    let audio_devices = RwSignal::new(Vec::<AudioDevice>::new());
+    let audio_device = RwSignal::new(settings.get_untracked().audio_input);
+    let station_starting = RwSignal::new(false);
+    let audio_active = RwSignal::new(false);
+    let audio_busy = RwSignal::new(false);
+    let decoder_status = RwSignal::new("Open the decoder to load the local model".to_string());
+    let decoded = RwSignal::new(String::new());
+    let pending = RwSignal::new(String::new());
+    let sent = RwSignal::new("599".to_string());
+    let received = RwSignal::new("599".to_string());
+    let notes = RwSignal::new(String::new());
+    let qso_time = RwSignal::new(b::utc());
+    let radio = Radio {
+        connected: RwSignal::new(false),
+        busy: RwSignal::new(false),
+        message: RwSignal::new("Connect a CI-V interface to enable click-to-tune".into()),
+        dial: RwSignal::new(None),
+        settings,
+    };
+
+    Effect::new(move |_| {
+        if let Err(e) = b::save(
+            SETTINGS_KEY,
+            &serde_json::to_string(&settings.get()).unwrap(),
+        ) {
+            notice.set(format!("Settings were not saved: {e}"));
+        }
+    });
+
+    let today = move || {
+        clock.get();
+        b::utc()[..10].to_string()
+    };
+    let visible = Memo::new(move |_| {
+        let band = band.get();
+        let mode = mode.get();
+        let search = search.get();
+        let hide = hide_worked.get();
+        let log = contacts.get();
+        let day = today();
+        let now = clock.get();
+        spots
+            .get()
+            .into_iter()
+            .filter(|s| {
+                let time = js_sys::Date::parse(&format!(
+                    "{}{}",
+                    s.spot_time,
+                    if s.spot_time.ends_with('Z') { "" } else { "Z" }
+                ));
+                now - time <= 1_800_000.0
+                    && s.matches(&band, &mode, &search)
+                    && (!hide || !domain::worked(&log, s, &day))
+            })
+            .collect::<Vec<_>>()
+    });
+
+    let select = move |spot: Spot| {
+        if radio.busy.get_untracked() {
+            return;
+        }
+        let rst = if spot.mode == "CW" || spot.mode == "RTTY" {
+            "599"
+        } else if ["FT8", "FT4"].contains(&spot.mode.as_str()) {
+            "-10"
+        } else {
+            "59"
+        };
+        sent.set(rst.into());
+        received.set(rst.into());
+        notes.set(String::new());
+        qso_time.set(b::utc());
+        if let (Some(lon), Some(lat)) = (spot.longitude, spot.latitude) {
+            b::focus_spot(lon, lat);
+        }
+        selected.set(Some(spot.clone()));
+        if settings.get_untracked().auto_tune && radio.connected.get_untracked() {
+            radio.tune(spot);
+        }
+    };
+    let station_keys = window_event_listener(leptos::ev::keydown, move |event| {
+        let next = match event.key().as_str() {
+            "PageDown" => true,
+            "PageUp" => false,
+            _ => return,
+        };
+        if event.ctrl_key() || event.alt_key() || event.meta_key() || event.shift_key() {
+            return;
+        }
+        event.prevent_default();
+        if event.repeat() || radio.busy.get_untracked() {
+            return;
+        }
+        let stations = visible.get_untracked();
+        if stations.is_empty() {
+            return;
+        }
+        let current = selected
+            .get_untracked()
+            .and_then(|spot| stations.iter().position(|s| s.spot_id == spot.spot_id));
+        let day = &b::utc()[..10];
+        let log = contacts.get_untracked();
+        for step in 1..=stations.len() {
+            let index = match current {
+                Some(index) if next => (index + step) % stations.len(),
+                Some(index) => (index + stations.len() - step) % stations.len(),
+                None if next => step - 1,
+                None => stations.len() - step,
+            };
+            if current == Some(index) {
+                continue;
+            }
+            let spot = &stations[index];
+            if log.iter().any(|contact| {
+                contact.utc.starts_with(day) && contact.call.eq_ignore_ascii_case(&spot.activator)
+            }) {
+                continue;
+            }
+            select(spot.clone());
+            b::reveal_selected_station();
+            break;
+        }
+    });
+    on_cleanup(move || station_keys.remove());
+    let refresh = move || {
+        if fetching.get_untracked() {
+            return;
+        }
+        fetching.set(true);
+        spawn_local(async move {
+            let result = b::fetch_spots().await.map_err(b::error).and_then(|v| {
+                serde_json::from_str::<Vec<Spot>>(&v.as_string().unwrap_or_default())
+                    .map_err(|e| e.to_string())
+            });
+            match result {
+                Ok(data) => {
+                    spots.set(data);
+                    last_refresh.set(Some(b::now()));
+                    feed_error.set(String::new());
+                }
+                Err(e) => {
+                    feed_error.set(format!(
+                        "Live spots unavailable: {e}. Retrying every 60 seconds."
+                    ));
+                }
+            }
+            fetching.set(false);
+        });
+    };
+
+    Effect::new(move |_| {
+        if !ready.get() {
+            return;
+        }
+        let day = today();
+        let log = contacts.get();
+        let markers = visible
+            .get()
+            .iter()
+            .map(|s| {
+                let mut value = serde_json::to_value(s).unwrap();
+                value["worked"] = domain::worked(&log, s, &day).into();
+                value
+            })
+            .collect::<Vec<_>>();
+        b::update_map(
+            &serde_json::to_string(&markers).unwrap(),
+            &selected
+                .get()
+                .map(|s| s.spot_id.to_string())
+                .unwrap_or_default(),
+        );
+    });
+    Effect::new(move |_| {
+        if ready.get_untracked() {
+            return;
+        }
+        let callback = Closure::<dyn Fn(String)>::new(move |id: String| {
+            if let Some(spot) = visible
+                .get_untracked()
+                .into_iter()
+                .find(|s| s.spot_id.to_string() == id)
+            {
+                select(spot);
+            }
+        });
+        b::init_map(callback.as_ref().unchecked_ref());
+        callback.forget();
+        let decoder_callback = Closure::<dyn Fn(String)>::new(move |text: String| {
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(&text) else {
+                return;
+            };
+            match event["type"].as_str().unwrap_or_default() {
+                "devices" => {
+                    if let Ok(devices) = serde_json::from_value(event["devices"].clone()) {
+                        audio_devices.set(devices);
+                    }
+                }
+                "text" => {
+                    decoded.set(event["text"].as_str().unwrap_or_default().into());
+                    pending.set(event["pending"].as_str().unwrap_or_default().into());
+                }
+                "listening" => {
+                    audio_active.set(true);
+                    decoder_status.set(event["message"].as_str().unwrap_or_default().into());
+                }
+                "error" | "stopped" => {
+                    audio_active.set(false);
+                    audio_busy.set(false);
+                    decoder_status.set(event["message"].as_str().unwrap_or_default().into());
+                }
+                _ => decoder_status.set(event["message"].as_str().unwrap_or_default().into()),
+            }
+        });
+        b::init_decoder(decoder_callback.as_ref().unchecked_ref());
+        decoder_callback.forget();
+        ready.set(true);
+        refresh();
+        spawn_local(async move {
+            let mut ticks = 0;
+            loop {
+                gloo_timers::future::TimeoutFuture::new(1000).await;
+                clock.set(b::now());
+                ticks += 1;
+                if radio.connected.get_untracked() && !b::serial_open() {
+                    radio.connected.set(false);
+                    radio.dial.set(None);
+                    radio
+                        .message
+                        .set("Radio disconnected; reconnect to tune".into());
+                }
+                if ticks % 60 == 0 {
+                    refresh();
+                }
+            }
+        });
+    });
+
+    let log_contact = move |_| {
+        if !log_readable.get_untracked() {
+            return;
+        }
+        let Some(spot) = selected.get_untracked() else {
+            return;
+        };
+        let Some(hz) = spot.hz() else {
+            notice.set("Cannot log an invalid frequency".into());
+            return;
+        };
+        let call = settings.get_untracked().call.trim().to_uppercase();
+        if call.is_empty() {
+            notice.set("Enter your callsign in Radio & station before logging".into());
+            return;
+        }
+        let timestamp = qso_time.get_untracked();
+        if domain::worked(&contacts.get_untracked(), &spot, &timestamp[..10]) {
+            notice.set("Already logged this station, park, band and mode on this UTC day".into());
+            return;
+        }
+        if sent.get_untracked().trim().is_empty() || received.get_untracked().trim().is_empty() {
+            notice.set("Enter both signal reports".into());
+            return;
+        }
+        let contact = Contact {
+            id: js_sys::Math::random().to_string(),
+            call: spot.activator.clone(),
+            park: spot.reference.clone(),
+            park_name: spot.park().into(),
+            hz,
+            mode: spot.mode.clone(),
+            utc: timestamp,
+            rst_sent: sent.get_untracked().trim().into(),
+            rst_received: received.get_untracked().trim().into(),
+            station_call: call,
+            notes: {
+                let additional = notes.get_untracked();
+                let additional = additional.trim();
+                if additional.is_empty() {
+                    format!("POTA {}", spot.reference)
+                } else {
+                    format!("POTA {} {additional}", spot.reference)
+                }
+            },
+        };
+        let mut next = contacts.get_untracked();
+        next.insert(0, contact);
+        match b::save(LOG_KEY, &serde_json::to_string(&next).unwrap()) {
+            Ok(()) => {
+                contacts.set(next);
+                notice.set(format!(
+                    "Saved {} · {} to your local log",
+                    spot.activator, spot.reference
+                ));
+            }
+            Err(e) => {
+                notice.set(format!(
+                    "Contact was NOT saved: {e}. Export a backup and check browser storage."
+                ));
+            }
+        }
+    };
+
+    let start_station = move |_| {
+        if station_starting.get_untracked()
+            || radio.busy.get_untracked()
+            || audio_busy.get_untracked()
+            || decoder_loading.get_untracked()
+        {
+            return;
+        }
+        station_starting.set(true);
+        let had_radio = radio.connected.get_untracked();
+        let had_audio = audio_active.get_untracked();
+        spawn_local(async move {
+            let result = async {
+                // Request serial permission before model loading can consume the
+                // button's transient activation. Restore settings never opens devices.
+                radio.connect_ready().await?;
+                if !decoder_loaded.get_untracked() {
+                    decoder_loading.set(true);
+                    decoder_status.set("Loading CW model…".into());
+                    let loaded = b::mount_decoder().await.map_err(b::error);
+                    decoder_loading.set(false);
+                    loaded?;
+                    decoder_loaded.set(true);
+                }
+                if !audio_active.get_untracked() {
+                    audio_busy.set(true);
+                    decoded.set(String::new());
+                    pending.set(String::new());
+                    b::start_audio(&audio_device.get_untracked())
+                        .await
+                        .map_err(b::error)?;
+                    if !audio_active.get_untracked() {
+                        return Err(
+                            "Audio startup was cancelled; press Start radio + CW to retry".into(),
+                        );
+                    }
+                }
+                Ok::<(), String>(())
+            }
+            .await;
+            if let Err(error) = result {
+                if !had_audio {
+                    let _ = b::stop_audio().await;
+                }
+                if !decoder_loaded.get_untracked() {
+                    b::stop_decoder();
+                }
+                if !had_radio && radio.connected.get_untracked() {
+                    let _ = b::disconnect_serial().await;
+                    radio.connected.set(false);
+                    radio.dial.set(None);
+                    radio
+                        .message
+                        .set("Radio disconnected because combined startup did not complete".into());
+                }
+                decoder_status.set(format!("Station startup: {error}"));
+                notice.set(format!("Station startup: {error}"));
+            }
+            audio_busy.set(false);
+            decoder_loading.set(false);
+            station_starting.set(false);
+        });
+    };
+
+    view! {
+        <div class="app-shell">
+            <header class="topbar">
+                <a class="brand" href="./" aria-label="Field Station home"><span class="brand-mark">"⌁"</span><span>"FIELD STATION"<small>"PARKS ON THE AIR · HUNTER’S DESK"</small></span></a>
+                <nav aria-label="Workspace panes">
+                    <button data-pane-target="cw-pane">"CW translator"</button>
+                    <button data-pane-target="logging-pane">"Log contact"</button>
+                    <button data-pane-target="spots-pane">"Activators"</button>
+                    <button data-pane-target="log-pane">"Logbook "<span class="nav-count">{move || contacts.get().len()}</span></button>
+                </nav>
+                <button class="primary start-station" disabled=move || station_starting.get() || radio.busy.get() || audio_busy.get() || decoder_loading.get() || !b::serial_supported() || (radio.connected.get() && audio_active.get()) on:click=start_station>{move || if station_starting.get() { "Starting radio + CW…" } else if radio.connected.get() && audio_active.get() { "Radio + CW ready" } else { "Start radio + CW" }}</button>
+                <button class="reset-layout" id="reset-layout" title="Restore the default pane positions">"↺ Reset layout"</button>
+                <div class="header-status"><span class:connected=move || radio.connected.get() class="status-dot"></span><span>{move || if radio.connected.get() { "RADIO CONNECTED" } else { "RADIO OFFLINE" }}</span><time>{move || { clock.get(); format!("{} UTC", &b::utc()[11..19]) }}</time></div>
+            </header>
+
+            <main>
+                <Show when=move || !notice.get().is_empty()><div class="notice" role="status"><span>{move || notice.get()}</span><button aria-label="Dismiss notification" on:click=move |_| notice.set(String::new())>"×"</button></div></Show>
+
+                <div class="workspace">
+                    <div class="map-wrap"><div id="park-map" aria-label="Map of active POTA parks"></div><div class="map-caption"><span class="live-dot"></span>"LIVE PARKS · YOUR NEXT CONTACT IS OUT THERE"</div><button class="fit-button" on:click=move |_| b::fit_map()>"⌖ Fit parks"</button><div class="map-legend"><span class="cw">"● CW"</span><span class="ssb">"● SSB"</span><span class="data">"● DATA"</span></div></div>
+                    <div class="workspace-hint" id="layout-status" role="status">"Drag pane headers to arrange your desk · layout saved automatically"</div>
+                    <FloatingPane id="cw-pane" title="CW translator">
+                    <section class="decoder-panel"><div class="decoder-heading"><div><p class="eyebrow">"READ BETWEEN THE DITS"</p><h2>"CW listening desk"<span>"POWERED BY DEEPCW"</span></h2></div><button class="secondary" disabled=move || decoder_loading.get() || station_starting.get() on:click=move |_| {
+                        if decoder_loaded.get_untracked() { b::stop_decoder(); decoder_loaded.set(false); }
+                        else { decoder_loading.set(true); spawn_local(async move { match b::mount_decoder().await { Ok(()) => decoder_loaded.set(true), Err(e) => { b::stop_decoder(); notice.set(format!("Decoder could not start: {}", b::error(e))); } } decoder_loading.set(false); }); }
+                    }>{move || if decoder_loading.get() { "Loading…" } else if decoder_loaded.get() { "Close decoder & stop audio" } else { "Open CW decoder" }}</button></div><Show when=move || !decoder_loaded.get()><p class="decoder-intro">"Your radio’s audio, decoded right here. Open the decoder, select an audio input, then press Start. Audio processing stays in your browser."</p></Show>
+                    <Show when=move || decoder_loaded.get()><div class="cw-controls"><label>"Audio input"<select aria-label="CW audio input" disabled=move || audio_active.get() || audio_busy.get() || station_starting.get() prop:value=move || { audio_devices.get(); audio_device.get() } on:change=move |e| { let value = event_target_value(&e); audio_device.set(value.clone()); settings.update(|s| s.audio_input = value); }><option value="">"System default input"</option><Show when=move || !audio_device.get().is_empty() && !audio_devices.get().iter().any(|d| d.id == audio_device.get())><option value=move || audio_device.get()>"Saved input · connect device or choose another"</option></Show><For each=move || audio_devices.get() key=|d| d.id.clone() children=move |device| { let id = device.id.clone(); view! { <option value=device.id selected=move || audio_device.get() == id>{device.label}</option> } }/></select></label>
+                        <button class="primary" disabled=move || audio_busy.get() || station_starting.get() on:click=move |_| {
+                            audio_busy.set(true);
+                            spawn_local(async move {
+                                let result = if audio_active.get_untracked() { b::stop_audio().await } else { decoded.set(String::new()); pending.set(String::new()); b::start_audio(&audio_device.get_untracked()).await };
+                                if let Err(e) = result { decoder_status.set(format!("Audio: {}", b::error(e))); audio_active.set(false); }
+                                audio_busy.set(false);
+                            });
+                        }>{move || if audio_busy.get() { "Working…" } else if audio_active.get() { "Stop listening" } else { "Start listening" }}</button>
+                        <button class="secondary" disabled=move || decoded.get().is_empty() on:click=move |_| { let copy = format!("{}{}", decoded.get_untracked(), pending.get_untracked()); notes.update(|text| { if !text.is_empty() { text.push('\n'); } text.push_str(&copy); }); notice.set("Decoded text added to contact notes".into()); }>"Add to contact notes"</button>
+                    </div><div class="cw-transcript" role="log" aria-label="Decoded Morse text"><span>{move || decoded.get()}</span><span class="pending-copy">{move || pending.get()}</span><Show when=move || decoded.get().is_empty() && pending.get().is_empty()><span class="transcript-placeholder">"Decoded text will appear here…"</span></Show></div><p class="cw-status" role="status"><span class="status-dot" class:connected=move || audio_active.get()></span>{move || decoder_status.get()}</p><p class="cw-help">"Tune your sidetone to 400–1200 Hz. First load is about 26 MB. Stopping or hiding the page releases the audio input. Closing releases the model. Pending text is provisional."</p></Show></section>
+
+                    </FloatingPane>
+                    <FloatingPane id="spots-pane" title="Live activators"><section class="hunt-panel">
+                        <div class="tuning-controls"><label class="checkbox"><input type="checkbox" prop:checked=move || settings.get().auto_tune on:change=move |e| settings.update(|s| s.auto_tune = event_target_checked(&e))/ >"Auto-tune on station click"</label><span>{move || if settings.get().auto_tune { "Map and list clicks tune the connected radio." } else { "Select a station, then press Tune radio." }}</span><span title="Page Up selects the previous filtered station; Page Down selects the next">"PgUp / PgDn · Previous / next station"</span></div>
+                        <div class="filters">
+                            <label class="search-field"><span>"⌕"</span><input aria-label="Search activators or parks" placeholder="Callsign, park or reference…" prop:value=move || search.get() on:input=move |e| search.set(event_target_value(&e))/></label>
+                            <label><span class="sr-only">"Band"</span><select aria-label="Band" prop:value=move || band.get() on:change=move |e| { let value = event_target_value(&e); band.set(value.clone()); settings.update(|s| s.band = value); }><option>"All bands"</option>{domain::BANDS.iter().map(|(band, _, _)| view! { <option value=*band>{*band}</option> }).collect_view()}</select></label>
+                            <label><span class="sr-only">"Mode"</span><select aria-label="Mode" prop:value=move || mode.get() on:change=move |e| { let value = event_target_value(&e); mode.set(value.clone()); settings.update(|s| s.mode = value); }>{["All modes", "CW", "SSB", "FT8", "FT4", "RTTY", "AM", "FM"].into_iter().map(|mode| view! { <option>{mode}</option> }).collect_view()}</select></label>
+                            <button class="icon-button" title="Refresh live spots" disabled=move || fetching.get() on:click=move |_| refresh()>{move || if fetching.get() { "↻ …" } else { "↻ Refresh" }}</button>
+                        </div>
+                        <Show when=move || !feed_error.get().is_empty()><p class="feed-error" role="alert">{move || feed_error.get()}</p></Show>
+                        <div class="spots-heading"><h2>"On the air "<span>{move || visible.get().len()}</span></h2><label class="checkbox"><input type="checkbox" prop:checked=move || hide_worked.get() on:change=move |e| hide_worked.set(event_target_checked(&e))/ >"Hide worked"</label><span class="feed-age">{move || last_refresh.get().map(|at| format!("Updated {}s ago", ((clock.get() - at) / 1000.0) as u64)).unwrap_or_else(|| "Waiting for live spots…".into())}</span></div>
+                        <div class="spot-columns"><span>"ACTIVATOR / PARK"</span><span>"FREQUENCY"</span><span>"MODE"</span><span>"SPOTTED"</span></div>
+                        <div class="spot-list">
+                            <Show when=move || visible.get().is_empty()><div class="empty-state"><strong>{move || if fetching.get() { "Listening for live spots…" } else { "No activators match this view" }}</strong><p>"Try another band or mode, or refresh the POTA feed."</p></div></Show>
+                            <For each=move || visible.get() key=|s| s.spot_id children=move |spot| {
+                                let item = spot.clone(); let id = spot.spot_id; let check = spot.clone();
+                                let time = spot.spot_time.get(11..16).unwrap_or("--:--").to_string();
+                                let freq = spot.hz().map(mhz).unwrap_or_else(|| "Invalid".into());
+                                let park = format!("{} · {}", spot.reference, spot.park());
+                                let class = format!("mode-badge {}", spot.mode.to_lowercase());
+                                view! { <button class="spot-row" class:selected=move || selected.get().is_some_and(|s| s.spot_id == id) disabled=move || radio.busy.get() on:click=move |_| select(item.clone())>
+                                    <span class="spot-identity"><strong>{spot.activator.clone()}<Show when=move || domain::worked(&contacts.get(), &check, &today())><em>"✓ WORKED"</em></Show></strong><small title=park.clone()>{park.clone()}</small></span>
+                                    <span class="frequency">{freq}<small>{spot.band()}</small></span><span><span class=class>{spot.mode.clone()}</span></span><span class="spot-time">{time}<small>"UTC"</small></span>
+                                </button> }
+                            }/>
+                        </div>
+                        <div class="panel-footer"><span>"Live spots from "<a href="https://pota.app" target="_blank" rel="noreferrer">"pota.app ↗"</a>" · refreshes every minute"</span><a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">"Report a map issue ↗"</a></div>
+                    </section>
+
+                    </FloatingPane>
+                    <FloatingPane id="logging-pane" title="Log contact"><aside class="station-sidebar">
+                        <section class="selected-panel"><div class="section-label"><span>"01 / ON YOUR DIAL"</span><span class="tiny-dot"></span></div>
+                            {move || match selected.get() {
+                                None => view! { <div class="selection-empty"><span class="selection-icon">"⌖"</span><h2>"Follow a signal."</h2><p>"Select an activator on the map or in the list to start your next contact."</p></div> }.into_any(),
+                                Some(s) => {
+                                    let link = format!("https://www.qrz.com/db/{}", s.activator);
+                                    let ref_link = format!("https://pota.app/#/park/{}", s.reference);
+                                    let comments = s.comments.clone().unwrap_or_default();
+                                    let park = s.park().to_string(); let freq = s.hz().map(mhz).unwrap_or_default();
+                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><p class="selected-park">{park}</p><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
+                                }
+                            }}
+                        </section>
+
+                        <section class="contact-panel"><div class="section-label"><span>"02 / MAKE IT A CONTACT"</span><span>"UTC"</span></div><div class="contact-time"><span>"Contact time"</span><strong>{move || qso_time.get().get(11..19).unwrap_or("").to_string()}</strong><button title="Set contact time to now" on:click=move |_| qso_time.set(b::utc())>"Now ↻"</button></div>
+                            <div class="reports"><label>"RST sent"<input maxlength="8" prop:value=move || sent.get() on:input=move |e| sent.set(event_target_value(&e))/></label><label>"RST received"<input maxlength="8" prop:value=move || received.get() on:input=move |e| received.set(event_target_value(&e))/></label></div>
+                            <label class="notes-label">"Notes"<span class="note-prefix">{move || selected.get().map(|spot| format!("POTA {}", spot.reference)).unwrap_or_else(|| "POTA · select a station".into())}</span><input aria-label="Notes" placeholder="Additional notes…" prop:value=move || notes.get() on:input=move |e| notes.set(event_target_value(&e))/></label>
+                            <button class="primary full" disabled=move || selected.get().is_none() || !log_readable.get() || radio.busy.get() on:click=log_contact>"＋ Log contact"</button><p class="fine-print">"Logs the selected spot’s frequency and mode. Confirm your exchange before saving."</p>
+                        </section>
+
+                        <section class="radio-panel"><details><summary>"Radio & station"<span>"IC-718 / CI-V"</span></summary><label>"Your callsign"<input placeholder="e.g. W9ABC" maxlength="20" prop:value=move || settings.get().call on:input=move |e| settings.update(|s| s.call = event_target_value(&e).to_uppercase())/></label><div class="radio-settings"><label>"Baud rate"<select disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().baud.to_string() on:change=move |e| { if let Ok(value) = event_target_value(&e).parse() { settings.update(|s| s.baud = value); } }>{pota_radio::rig::BAUD_RATES.iter().map(|baud| view! { <option value=baud.to_string()>{baud.to_string()}</option> }).collect_view()}</select></label><label>"CI-V hex"<input maxlength="4" disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().address on:input=move |e| settings.update(|s| s.address = event_target_value(&e).to_uppercase())/></label></div>
+                            <button class="secondary full" disabled=move || radio.busy.get() || station_starting.get() || !b::serial_supported() on:click=move |_| {
+                                if radio.connected.get_untracked() {
+                                    radio.busy.set(true);
+                                    spawn_local(async move { let result = b::disconnect_serial().await; radio.connected.set(false); radio.dial.set(None); radio.busy.set(false); radio.message.set(result.err().map(b::error).unwrap_or_else(|| "Radio disconnected".into())); });
+                                } else { radio.connect(); }
+                            }>{move || if radio.busy.get() { "Working…" } else if radio.connected.get() { "Disconnect radio" } else { "Connect radio" }}</button>
+                            <button class="secondary full choose-port" disabled=move || radio.connected.get() || radio.busy.get() || station_starting.get() || !b::serial_supported() on:click=move |_| { b::choose_different_radio_port(); radio.connect(); }>"Choose another radio port"</button>
+                            <Show when=move || !b::serial_supported()><p class="feed-error">"Serial control requires desktop Chrome or Edge on localhost or HTTPS."</p></Show>
+                            <p class="radio-readback">{move || radio.dial.get().map(|(hz, mode)| format!("RADIO  {} MHz · {mode}", mhz(hz))).unwrap_or_else(|| "RADIO  —".into())}</p><p class="fine-print" role="status">{move || radio.message.get()}</p><p class="fine-print">"Match the radio’s address and baud. CI-V 731 mode off. Serial controls tuning; select your radio’s audio interface in the CW desk above."</p>
+                        </details></section>
+                    </aside></FloatingPane>
+
+
+                </div>
+
+                <FloatingPane id="log-pane" title="Contact log"><section class="log-panel"><div class="log-heading"><h2>"Contact log"<span>{move || contacts.get().len()}</span></h2><div><button class="secondary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station-backup.json", &serde_json::to_string_pretty(&contacts.get_untracked()).unwrap())>"Backup JSON"</button><button class="primary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station.adi", &domain::adif(&contacts.get_untracked()))>"↓ Export ADIF"</button></div></div><p class="fine-print log-help">"ADIF includes UTC, frequency, band, mode, reports and the POTA park reference. Import it into QRZ or your preferred logger. QRZ upload and POTA submission are not automatic."</p><div class="log-scroll"><table><thead><tr><th>"UTC"</th><th>"CALLSIGN"</th><th>"PARK"</th><th>"MHz"</th><th>"MODE"</th><th>"SENT / RCVD"</th><th>"NOTES"</th></tr></thead><tbody><For each=move || contacts.get() key=|c| c.id.clone() children=|c| view! { <tr><td>{c.utc.replace('T', " ").get(..19).unwrap_or("").to_string()}</td><td><strong>{c.call}</strong></td><td><span title=c.park_name>{c.park}</span></td><td class="frequency">{mhz(c.hz)}</td><td>{c.mode}</td><td>{format!("{} / {}", c.rst_sent, c.rst_received)}</td><td>{c.notes}</td></tr> }/></tbody></table></div><Show when=move || contacts.get().is_empty()><div class="empty-state"><strong>"Your first park is waiting."</strong><p>"Select an activator on the map and log your completed exchange."</p><button class="secondary" data-pane-target="spots-pane">"Find a station →"</button></div></Show></section></FloatingPane>
+            </main>
+        </div>
+    }
+}
