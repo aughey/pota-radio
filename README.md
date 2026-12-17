@@ -68,6 +68,8 @@ to release audio.
 - Live activators refresh every 60 seconds. Spots older than 30 minutes expire.
   Feed errors are visible; recent previous results remain available until expiry.
 - Search callsigns, park references, park names and locations. Filter band/mode.
+  **EFHW · 40 / 20 / 15 / 10m** shows those four antenna bands together. This
+  preset also applies to map markers and Page Up/Down station navigation.
   Band and mode selections are saved with your station preferences and restored
   on reload. Older saved station settings are retained when these fields are added.
   Map and list use the same filtered results. Repeated clicks at a shared park
@@ -141,6 +143,17 @@ characters. Audio is processed locally and is not uploaded. Add decoded copy to
 contact notes with the provided button, then review it before logging.
 
 ## Contact log
+
+Selecting an activator automatically looks up the operator using the free HamDB
+API, with a Callook/FCC fallback for U.S. calls. No account or API key is required.
+The contact pane displays name, license QTH, class/status and home grid, with
+source attribution. These describe the home-call record, not the activated park.
+Portable prefixes/suffixes are removed for home-call lookup; not all countries
+or special-event calls are covered. The existing QRZ profile link remains available.
+Lookups are debounced during rapid navigation, bounded by a timeout, and cached
+in memory for up to a day (300 entries). Delayed results cannot replace the
+currently selected station's information. Lookup failures do not block tuning or
+logging, and callbook details are not automatically appended to QSO notes.
 
 Every newly saved contact's notes start with `POTA <park reference>`, such as
 `POTA US-1234`. The form shows this fixed prefix above the additional-notes field.

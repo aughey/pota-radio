@@ -1334,6 +1334,12 @@ main { padding: 0; max-width: none; margin: 0; }
 .reports input, .radio-settings input { width: 100%; }
 .start-station { white-space: nowrap; padding: 9px 12px; font-size: 11px; }
 .choose-port { margin-top: 8px; }
+.operator-lookup { margin: 12px 0; padding: 11px 12px; background: #f3f6ee; border-radius: 6px; }
+.operator-lookup .fine-print:empty { display: none; }
+.operator-lookup .fine-print { margin: 0; }
+.operator-name { display: block; color: #38543f; font-size: 13px; line-height: 1.5; }
+.operator-lookup p { font-size: 11px; line-height: 1.5; color: #71836a; margin: 5px 0; }
+.operator-lookup small { font-size: 9px; line-height: 1.6; color: #8a997e; }
 @media (max-width: 600px) {
   .start-station { font-size: 10px; padding: 6px 8px; }
 }

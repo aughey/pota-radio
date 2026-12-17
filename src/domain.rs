@@ -55,7 +55,9 @@ impl Spot {
             .unwrap_or("Unnamed park")
     }
     pub fn matches(&self, band_filter: &str, mode_filter: &str, search: &str) -> bool {
-        (band_filter == "All bands" || self.band() == band_filter)
+        (band_filter == "All bands"
+            || self.band() == band_filter
+            || (band_filter == "EFHW" && ["40m", "20m", "15m", "10m"].contains(&self.band())))
             && (mode_filter == "All modes" || self.mode.eq_ignore_ascii_case(mode_filter))
             && format!(
                 "{} {} {} {}",

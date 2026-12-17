@@ -25,6 +25,19 @@ struct AudioDevice {
     id: String,
     label: String,
 }
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct OperatorInfo {
+    status: String,
+    callsign: String,
+    name: String,
+    qth: String,
+    license_class: String,
+    license_status: String,
+    home_grid: String,
+    source: String,
+    source_url: String,
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -208,6 +221,7 @@ pub fn App() -> impl IntoView {
         restored.baud = 19200;
     }
     if restored.band != "All bands"
+        && restored.band != "EFHW"
         && !domain::BANDS
             .iter()
             .any(|(name, _, _)| *name == restored.band)
@@ -238,6 +252,9 @@ pub fn App() -> impl IntoView {
     let contacts = RwSignal::new(initial_log);
     let spots = RwSignal::new(Vec::<Spot>::new());
     let selected = RwSignal::new(None::<Spot>);
+    let operator = RwSignal::new(None::<OperatorInfo>);
+    let lookup_status = RwSignal::new(String::new());
+    let lookup_generation = RwSignal::new(0u64);
     let band = RwSignal::new(settings.get_untracked().band);
     let mode = RwSignal::new(settings.get_untracked().mode);
     let search = RwSignal::new(String::new());
@@ -282,6 +299,43 @@ pub fn App() -> impl IntoView {
         clock.get();
         b::utc()[..10].to_string()
     };
+    Effect::new(move |_| {
+        let call = selected.get().map(|spot| spot.activator);
+        let generation = lookup_generation.get_untracked().wrapping_add(1);
+        lookup_generation.set(generation);
+        operator.set(None);
+        let Some(call) = call else {
+            lookup_status.set(String::new());
+            return;
+        };
+        lookup_status.set("Looking up operator…".into());
+        spawn_local(async move {
+            gloo_timers::future::TimeoutFuture::new(350).await;
+            if lookup_generation.get_untracked() != generation {
+                return;
+            }
+            let result = b::lookup_callsign(&call)
+                .await
+                .map_err(b::error)
+                .and_then(|value| {
+                    serde_json::from_str::<OperatorInfo>(&value.as_string().unwrap_or_default())
+                        .map_err(|e| e.to_string())
+                });
+            if lookup_generation.get_untracked() != generation {
+                return;
+            }
+            match result {
+                Ok(info) if info.status == "found" => {
+                    operator.set(Some(info));
+                    lookup_status.set(String::new());
+                }
+                Ok(_) => {
+                    lookup_status.set("No free callbook record found for this callsign".into())
+                }
+                Err(error) => lookup_status.set(error),
+            }
+        });
+    });
     let visible = Memo::new(move |_| {
         let band = band.get();
         let mode = mode.get();
@@ -658,7 +712,7 @@ pub fn App() -> impl IntoView {
                         <div class="tuning-controls"><label class="checkbox"><input type="checkbox" prop:checked=move || settings.get().auto_tune on:change=move |e| settings.update(|s| s.auto_tune = event_target_checked(&e))/ >"Auto-tune on station click"</label><span>{move || if settings.get().auto_tune { "Map and list clicks tune the connected radio." } else { "Select a station, then press Tune radio." }}</span><span title="Page Up selects the previous filtered station; Page Down selects the next">"PgUp / PgDn · Previous / next station"</span></div>
                         <div class="filters">
                             <label class="search-field"><span>"⌕"</span><input aria-label="Search activators or parks" placeholder="Callsign, park or reference…" prop:value=move || search.get() on:input=move |e| search.set(event_target_value(&e))/></label>
-                            <label><span class="sr-only">"Band"</span><select aria-label="Band" prop:value=move || band.get() on:change=move |e| { let value = event_target_value(&e); band.set(value.clone()); settings.update(|s| s.band = value); }><option>"All bands"</option>{domain::BANDS.iter().map(|(band, _, _)| view! { <option value=*band>{*band}</option> }).collect_view()}</select></label>
+                            <label><span class="sr-only">"Band"</span><select aria-label="Band" prop:value=move || band.get() on:change=move |e| { let value = event_target_value(&e); band.set(value.clone()); settings.update(|s| s.band = value); }><option>"All bands"</option><option value="EFHW">"EFHW · 40 / 20 / 15 / 10m"</option>{domain::BANDS.iter().map(|(band, _, _)| view! { <option value=*band>{*band}</option> }).collect_view()}</select></label>
                             <label><span class="sr-only">"Mode"</span><select aria-label="Mode" prop:value=move || mode.get() on:change=move |e| { let value = event_target_value(&e); mode.set(value.clone()); settings.update(|s| s.mode = value); }>{["All modes", "CW", "SSB", "FT8", "FT4", "RTTY", "AM", "FM"].into_iter().map(|mode| view! { <option>{mode}</option> }).collect_view()}</select></label>
                             <button class="icon-button" title="Refresh live spots" disabled=move || fetching.get() on:click=move |_| refresh()>{move || if fetching.get() { "↻ …" } else { "↻ Refresh" }}</button>
                         </div>
@@ -692,7 +746,7 @@ pub fn App() -> impl IntoView {
                                     let ref_link = format!("https://pota.app/#/park/{}", s.reference);
                                     let comments = s.comments.clone().unwrap_or_default();
                                     let park = s.park().to_string(); let freq = s.hz().map(mhz).unwrap_or_default();
-                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><p class="selected-park">{park}</p><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
+                                    view! { <div class="selected-station"><div class="selected-call"><h2>{s.activator.clone()}</h2><a href=link target="_blank" rel="noreferrer">"QRZ ↗"</a></div><div class="operator-lookup"><p class="fine-print" role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong class="operator-name">{info.name}</strong><p>{info.qth}</p><p>{[info.license_status, info.license_class].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" · ")}</p><p>{if info.home_grid.is_empty() { String::new() } else { format!("Home grid: {}", info.home_grid) }}</p><small>"Home-call record: "{info.callsign}" · "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}" ↗"</a></small></div> })}</div><p class="selected-park">{park}</p><a class="park-reference" href=ref_link target="_blank" rel="noreferrer">{s.reference.clone()}" ↗"</a><div class="selected-frequency">{freq}<span>"MHz · "{s.mode.clone()}</span></div><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
                                 }
                             }}
                         </section>

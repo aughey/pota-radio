@@ -1,4 +1,5 @@
 import { initPaneLayout } from "./pane-layout.js";
+export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
 import View from "ol/View.js";
 import TileLayer from "ol/layer/Tile.js";

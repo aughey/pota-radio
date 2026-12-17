@@ -2,6 +2,8 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/bridge.js")]
 extern "C" {
+    #[wasm_bindgen(catch, js_name = lookupCallsign)]
+    pub async fn lookup_callsign(call: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = revealSelectedStation)]
     pub fn reveal_selected_station();
     #[wasm_bindgen(js_name = initMap)]

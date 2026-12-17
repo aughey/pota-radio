@@ -42,4 +42,8 @@ OpenStreetMap data is © OpenStreetMap contributors, ODbL, with attribution
 provided by OpenLayers' OSM source. Standard tiles use browser HTTP caching;
 no prefetch or offline tile download is implemented.
 Live activation spots are fetched from POTA's public `api.pota.app` feed.
+Operator lookup uses HamDB (`https://hamdb.org/api`) and, for U.S. records,
+Callook's FCC-derived data (`https://callook.info/api_reference.php`). The contact
+pane attributes the provider and labels home-call information separately from
+park coordinates. Neither provider requires an account/API key for these lookups.
 This app is independent of POTA, QRZ, OpenStreetMap and Icom.
