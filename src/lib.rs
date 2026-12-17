@@ -1,2 +1,2 @@
 pub mod domain;
-pub mod rig;
+pub use radio_comms as rig;

@@ -13,15 +13,6 @@ import Point from "ol/geom/Point.js";
 import { fromLonLat } from "ol/proj.js";
 import { Style, Circle, Fill, Stroke, Text } from "ol/style.js";
 import "ol/ol.css";
-import {
-  createSerial,
-  openSerial,
-  closeSerial,
-  writeSerial,
-  readSerial,
-  isSerialOpen,
-  serialSupported,
-} from "./serial-runtime.js";
 
 let map: Map;
 export function scrollCwTranscript() {
@@ -185,37 +176,3 @@ export function download(name: string, text: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-let serial: any = null;
-export { serialSupported };
-export { chooseDifferentRadioPort, radioPortWarning } from "./radio-port.js";
-export async function connectSerial(baud: number) {
-  if (serial) await closeSerial(serial);
-  const next = createSerial();
-  serial = next;
-  await openSerial(next, baud);
-}
-export async function disconnectSerial() {
-  if (serial) await closeSerial(serial);
-  serial = null;
-}
-export function serialOpen() {
-  return serial && isSerialOpen(serial);
-}
-export async function serialWrite(bytes: Uint8Array) {
-  if (!serialOpen()) throw new Error("Radio disconnected");
-  await writeSerial(serial, bytes);
-}
-export async function serialRead(ms: number) {
-  if (!serialOpen()) throw new Error("Radio disconnected");
-  return readSerial(serial, ms);
-}
-
-export {
-  initDecoder,
-  clearDecoder,
-  mountDecoder,
-  stopDecoder,
-  startAudio,
-  stopAudio,
-} from "./cw-audio.js";

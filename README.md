@@ -49,6 +49,36 @@ from Pages metadata, including repository sites, user sites and custom domains.
 The map, CW worker, microphone worklet and WASM assets support repository paths.
 Deployments use GitHub's built-in token and require no saved deployment secrets.
 
+## Reusable crates
+
+The computational components live in public repositories:
+
+- [radio-comms](https://github.com/aughey/radio-comms): IC-718 CI-V protocol,
+  optional native serial transport (`native`) and Web Serial bindings (`web`).
+- [morse-decoder](https://github.com/aughey/morse-decoder): Rust resampling,
+  DeepCW preprocessing and CTC decoding, plus the continuous browser decoder
+  and model/runtime assets (`web`). Native consumers supply an ONNX inference
+  runtime; the browser feature supplies ONNX Runtime Web.
+
+Neither crate depends on Leptos. `Cargo.toml` pins Git dependencies to exact
+commits. Native radio code has no JavaScript dependencies; browser features are
+only enabled for wasm32. POTA, callbook, contact logging, maps and UI stay here.
+
+This application enables the `web` feature on both crates: `radio-comms`
+provides radio connection and tuning, while `morse-decoder` provides microphone
+capture and CW decoding. Cargo downloads them directly from GitHub; they do not
+need to be published on crates.io. See [Cargo.toml](Cargo.toml) for the pinned
+revisions and the [radio-comms README](https://github.com/aughey/radio-comms#readme)
+and [morse-decoder README](https://github.com/aughey/morse-decoder#readme) for
+their APIs, optional features and reuse in other applications.
+
+`npm run build:web` locates the decoder through `cargo metadata --locked`,
+verifies its model/runtime hashes and exports its static assets. It requires
+Cargo and network access on the first build; no sibling checkout or npm Git
+package is needed. `npm test` runs this app's JS tests and both dependencies'
+JS tests from those same Cargo checkouts. Run each crate's Rust tests in its
+own repository when developing it. See the crate READMEs for use in other apps.
+
 ## Workspace
 
 The map fills the viewport. Drag pane headers to arrange the CW translator,
@@ -183,7 +213,8 @@ npm test
 npm run build
 ```
 
-Unit tests cover CI-V wire vectors and replies, POTA decimal frequencies,
+The component repositories cover CI-V wire vectors and replies; app unit tests
+cover POTA decimal frequencies,
 filtering, worked-day matching, ADIF output, serial cleanup and streaming
 resampler continuity. Device-free checks do not establish physical radio or
 on-air decoding performance. See `THIRD_PARTY.md` for source revisions, licenses

@@ -874,6 +874,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "morse-decoder"
+version = "0.1.0"
+source = "git+https://github.com/aughey/morse-decoder.git?rev=0ec391f457eefdf74e62b65fd25cf1a517a4bb51#0ec391f457eefdf74e62b65fd25cf1a517a4bb51"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "next_tuple"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -953,6 +963,8 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptos",
+ "morse-decoder",
+ "radio-comms",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -1047,6 +1059,16 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "radio-comms"
+version = "0.1.0"
+source = "git+https://github.com/aughey/radio-comms.git?rev=fda56a954a8e4562a39d69e2b6ba8992bba2301b#fda56a954a8e4562a39d69e2b6ba8992bba2301b"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
 
 [[package]]
 name = "reactive_graph"

@@ -1,21 +1,14 @@
-import { cp, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-const manifest = JSON.parse(
-  await readFile("vendor/cw-engine/models/deepcw-manifest.json", "utf8"),
+import { componentRoots } from "./components.mjs";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+const roots = componentRoots();
+const { exportWeb } = await import(
+  pathToFileURL(resolve(roots["morse-decoder"], "scripts/export-web.mjs"))
 );
-for (const file of manifest.files) {
-  const bytes = await readFile("vendor/cw-engine/" + file.file);
-  if (
-    bytes.length !== file.bytes ||
-    createHash("sha256").update(bytes).digest("hex") !== file.sha256
-  )
-    throw new Error("DeepCW integrity check failed: " + file.file);
-}
-await cp("vendor/cw-engine", "web-dist/cw", { recursive: true });
-await cp("web/cw-worker.js", "web-dist/cw/cw-worker.js");
-await cp("web/mic-worklet.js", "web-dist/cw/mic-worklet.js");
-await cp("web/audio-core.js", "web-dist/cw/audio-core.js");
-console.log("Verified DeepCW model, metadata and runtime hashes.");
+await exportWeb("web-dist/cw");
+console.log("Verified DeepCW assets from the pinned morse-decoder crate.");
 // The WASM loader imports this bridge indirectly. Give it a content-derived URL
 // so a reload cannot reuse an older audio runtime from the browser cache.
 const bridge = await readFile("web-dist/bridge.js");

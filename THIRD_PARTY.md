@@ -2,38 +2,18 @@
 
 Field Station is GPL-3.0-or-later. The complete license is in `LICENSE`.
 
-## Icom CI-V
+## Extracted components
 
-`src/rig.rs` and `web/serial-runtime.js` were copied from the user's `wsjt-rusty`
-checkout, revision `8d84031b22c8d3dd0edf8ecfbca265591ee308fe`. GPL-3.0-or-later.
-The optional native transport module declaration was removed; the pure Rust
-commands and parser are retained. The serial transport defaults to deasserting
-RTS on connection, using the existing same-port receive/cleanup behavior. See the
-source project's `docs/rig.md` for Icom manual references and WSJT-X provenance.
-This app uses receive frequency/mode control only.
+Radio protocol and serial transports now come from
+[aughey/radio-comms](https://github.com/aughey/radio-comms).
+CW computation, browser capture, worker, model and ONNX runtime now come from
+[aughey/morse-decoder](https://github.com/aughey/morse-decoder).
+`Cargo.toml` and `Cargo.lock` identify the exact source revisions.
 
-## DeepCW
-
-`vendor/cw-engine/deepcw-core.js`, model, metadata, runtime and manifest were
-obtained from `aughey/morse-copy`, revision
-`906653f0a486266598f7740927da9d0f0b0af9f6`, directory `dist/`.
-
-The core, model and metadata originate from e04/deepcw-engine revision
-`79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f`, MIT.
-`vendor/cw-engine/vendor/LICENSE-DEEPCW.txt` retains the license.
-The core is unchanged. `morse-copy`'s worker and AudioWorklet integration were
-used as an architectural reference; this app supplies its own bounded continuous
-capture worker, audio lifecycle and Leptos controls.
-
-ONNX Runtime Web 1.22.0 is vendored under `vendor/cw-engine/vendor/ort` with its
-license and third-party notices. Model, metadata and runtime SHA-256 hashes are
-verified against `models/deepcw-manifest.json` on every web build. The assets
-retain their original bytes, including LF endings required for integrity checks.
-
-References:
-- https://github.com/aughey/morse-copy
-- https://github.com/e04/deepcw-engine
-- https://github.com/e04/web-deep-cw-decoder
+Both crates retain GPL-3.0-or-later licensing and upstream provenance in their
+THIRD_PARTY.md files. The decoder retains the MIT DeepCW model/core license,
+ONNX Runtime license and third-party notices alongside the assets. The app's
+build exports those notices with the verified model/runtime assets.
 
 ## Mapping and data
 

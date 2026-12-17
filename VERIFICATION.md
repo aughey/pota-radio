@@ -1,3 +1,30 @@
+# Component extraction verification · 2026-12-17
+
+- Public repositories `aughey/radio-comms` and `aughey/morse-decoder` were
+  created and tagged `v0.1.0`. Their independent working trees are clean.
+- This application's Cargo dependencies pin radio-comms at
+  `fda56a954a8e4562a39d69e2b6ba8992bba2301b` and morse-decoder at
+  `0ec391f457eefdf74e62b65fd25cf1a517a4bb51`.
+- `cargo test --locked`: 9 app tests passed. Both extracted crates also passed
+  their Rust tests with all features on stable Rust (4 radio and 3 decoder).
+- Both crates passed wasm32 checks with the optional `web` feature enabled;
+  the app passed `cargo check --target wasm32-unknown-unknown` from Git checkouts.
+- `npm test`: 15 tests passed, including the dependencies' audio and serial
+  lifecycle suites resolved through Cargo metadata from their pinned Git sources.
+- `npm run build`: production WASM built and model/runtime hashes verified using
+  the asset exporter from the published decoder crate, with no sibling paths.
+- The isolated browser at `http://127.0.0.1:8082` loaded the compiled application,
+  mounted the decoder to Model ready, and closed it with no console errors.
+- The existing real-model browser check processed 75 seconds of generated Morse
+  through the extracted worker: PASS, 98 transcript characters, repeated K1ABC
+  recognition and 2 audio cycles. No microphone or physical radio was opened.
+- Both repositories' tag CI passed on Ubuntu and Windows, including native Rust
+  tests, wasm32 web bindings and JavaScript tests. Decoder asset export passed.
+- Rust spectrogram output matches a fixture from the original DeepCW JS core.
+  Native decoding exposes preprocessing/CTC and an inference callback; native
+  consumers supply an ONNX runtime. Continuous posterior stitching remains in
+  the browser decoder. Native serial transport compiles but needs device testing.
+
 # Verification Â· 2026-12-16
 
 - `cargo test`: 7 passing tests (domain behavior and original CI-V parser vectors).
