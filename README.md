@@ -137,7 +137,8 @@ history. Slow inference or missing audio chunks stops with a visible error.
 The displayed transcript is limited to the newest 32,000 characters. Pending
 characters are provisional; inference adds several seconds of latency.
 
-Stopping or hiding the page releases microphone tracks and the AudioContext.
+Listening continues when you switch tabs or windows. Stopping listening or
+leaving the page releases microphone tracks and the AudioContext.
 Closing the decoder also terminates its worker. Stopping may omit pending final
 characters. Audio is processed locally and is not uploaded. Add decoded copy to
 contact notes with the provided button, then review it before logging.

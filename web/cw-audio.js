@@ -193,9 +193,3 @@ export function stopDecoder() {
   loading = null;
 }
 globalThis.addEventListener("pagehide", stopDecoder);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden)
-    void stopAudio().catch((error) =>
-      emit({ type: "error", message: error.message || String(error) }),
-    );
-});

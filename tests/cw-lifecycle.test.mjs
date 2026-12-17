@@ -8,6 +8,8 @@ async function setup({ failDeviceRefresh = false } = {}) {
   const workers = [];
   const nodes = [];
   const events = [];
+  const documentListeners = new Map();
+  const windowListeners = new Map();
   const track = {
     stopped: false,
     onended: null,
@@ -29,8 +31,12 @@ async function setup({ failDeviceRefresh = false } = {}) {
       },
     },
   });
-  globalThis.document = { baseURI: "http://localhost/", addEventListener() {} };
-  globalThis.addEventListener = () => {};
+  globalThis.document = {
+    baseURI: "http://localhost/",
+    hidden: false,
+    addEventListener(type, listener) { documentListeners.set(type, listener); },
+  };
+  globalThis.addEventListener = (type, listener) => windowListeners.set(type, listener);
   globalThis.Worker = class {
     constructor() {
       this.messages = [];
@@ -41,7 +47,7 @@ async function setup({ failDeviceRefresh = false } = {}) {
       if (message.type === "load")
         queueMicrotask(() => this.onmessage({ data: { type: "ready" } }));
     }
-    terminate() {}
+    terminate() { this.terminated = true; }
   };
   globalThis.AudioContext = class {
     constructor() {
@@ -82,8 +88,38 @@ async function setup({ failDeviceRefresh = false } = {}) {
   );
   api.initDecoder((event) => events.push(JSON.parse(event)));
   await api.mountDecoder();
-  return { api, contexts, track, workers, nodes, events };
+  return { api, contexts, track, workers, nodes, events, documentListeners, windowListeners };
 }
+
+test("hidden page keeps capturing and decoding until stopped or navigated away", async () => {
+  const { api, contexts, track, workers, nodes, events, documentListeners, windowListeners } = await setup();
+  try {
+    await api.startAudio("");
+    const worker = workers[0];
+    const start = worker.messages.find(message => message.type === "start");
+    for (const hidden of [true, false, true]) {
+      document.hidden = hidden;
+      documentListeners.get("visibilitychange")?.();
+      await Promise.resolve();
+      assert.equal(contexts[0].state, "running");
+      assert.equal(track.stopped, false);
+      nodes[0].port.onmessage({ data: { sequence: 0, samples: new Float32Array(8) } });
+      assert.equal(worker.messages.at(-1).type, "samples");
+      worker.onmessage({ data: { type: "text", id: start.id, epoch: 0, text: "CQ K1ABC", pending: "DE" } });
+      assert.equal(events.at(-1).text, "CQ K1ABC");
+    }
+    await api.stopAudio();
+    assert.equal(track.stopped, true);
+    assert.equal(contexts[0].closeCalls, 1);
+    await api.startAudio("");
+    windowListeners.get("pagehide")();
+    await Promise.resolve();
+    assert.equal(contexts[1].closeCalls, 1);
+    assert.equal(worker.terminated, true);
+  } finally {
+    api.stopDecoder();
+  }
+});
 
 test("startup failure keeps the original error and closes its context only once", async () => {
   const { api, contexts, track } = await setup({ failDeviceRefresh: true });
