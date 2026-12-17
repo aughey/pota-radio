@@ -76,3 +76,26 @@ original All bands/All modes view was restored after this check.
 Physical IC-718 tuning, noisy over-the-air sensitivity
 and automatic QRZ/POTA uploads have not been verified. Uploads are not implemented;
 ADIF transfer is manual.
+
+
+## Activator mode (2026-12-17)
+
+`cargo test` passed 13 tests, including legacy log deserialization, activator
+ADIF park/power/grid fields, reverse radio mode normalization and manual input
+validation. `cargo check --target wasm32-unknown-unknown`, `npm test` (15 tests),
+and `npm run build` passed.
+
+On the isolated QA origin in Chrome, switching to Activator exposed manual
+caller, activation park/grid and frequency/mode controls. W1AW resolved through
+HamDB to its name, QTH and FN31PR home grid; the map displayed a path and distance
+from the activation grid. Enter moved focus to RST sent, and Tab moved to RST
+received. Saving at 14.0625 MHz with 25 W added an Activator row with power and
+caller grid. A second contact at 7.0625 MHz saved on the new band. Saving the
+same caller/band/mode/park again was blocked and retained the callsign. Successful
+saving cleared the caller and returned focus to it. Reload retained both new
+contacts, operating role, activation park/grid and power, alongside an older
+hunter contact. The green logged-contact marker remained after the caller
+cleared. Switching back to Hunter and selecting a live spot populated the
+original selection card, reports and park notes. No browser errors remained.
+No physical radio was connected for this verification; save-time CI-V readback
+and read-failure behavior still require a hardware check.

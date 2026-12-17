@@ -21,6 +21,10 @@ struct Settings {
     region: String,
     audio_input: String,
     home_grid: String,
+    activator: bool,
+    activation_park: String,
+    activation_grid: String,
+    power: String,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct AudioDevice {
@@ -52,6 +56,10 @@ impl Default for Settings {
             region: "world".into(),
             audio_input: String::new(),
             home_grid: String::new(),
+            activator: false,
+            activation_park: String::new(),
+            activation_grid: String::new(),
+            power: String::new(),
         }
     }
 }
@@ -296,6 +304,14 @@ pub fn App() -> impl IntoView {
     let pending = RwSignal::new(String::new());
     let sent = RwSignal::new("599".to_string());
     let received = RwSignal::new("599".to_string());
+    let activating = Memo::new(move |_| settings.get().activator);
+    let caller_grid = RwSignal::new(String::new());
+    let caller = RwSignal::new(String::new());
+    let manual_frequency = RwSignal::new(String::new());
+    let manual_mode = RwSignal::new("CW".to_string());
+    let saving = RwSignal::new(false);
+    let sent_input = NodeRef::<leptos::html::Input>::new();
+    let caller_input = NodeRef::<leptos::html::Input>::new();
     let notes = RwSignal::new(String::new());
     let radio = Radio {
         connected: RwSignal::new(false),
@@ -314,15 +330,29 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    Effect::new(move |_| {
+        if ready.get() {
+            b::show_contact_map(
+                &serde_json::to_string(&contacts.get()).unwrap(),
+                activating.get(),
+            );
+        }
+    });
     let today = move || {
         clock.get();
         b::utc()[..10].to_string()
     };
     Effect::new(move |_| {
-        let call = selected.get().map(|spot| spot.activator);
+        let call = if activating.get() {
+            let call = caller.get().trim().to_uppercase();
+            domain::valid_callsign(&call).then_some(call)
+        } else {
+            selected.get().map(|spot| spot.activator)
+        };
         let generation = lookup_generation.get_untracked().wrapping_add(1);
         lookup_generation.set(generation);
         operator.set(None);
+        caller_grid.set(String::new());
         let Some(call) = call else {
             lookup_status.set(String::new());
             return;
@@ -345,6 +375,9 @@ pub fn App() -> impl IntoView {
             }
             match result {
                 Ok(info) if info.status == "found" => {
+                    if activating.get_untracked() && caller_grid.get_untracked().is_empty() {
+                        caller_grid.set(info.home_grid.to_uppercase());
+                    }
                     operator.set(Some(info));
                     lookup_status.set(String::new());
                 }
@@ -388,7 +421,10 @@ pub fn App() -> impl IntoView {
     });
 
     let select = move |spot: Spot| {
-        if radio.busy.get_untracked() {
+        if radio.busy.get_untracked()
+            || saving.get_untracked()
+            || settings.get_untracked().activator
+        {
             return;
         }
         if selected.get_untracked().is_none_or(|current| {
@@ -417,6 +453,9 @@ pub fn App() -> impl IntoView {
         }
     };
     let station_keys = window_event_listener(leptos::ev::keydown, move |event| {
+        if settings.get_untracked().activator || saving.get_untracked() {
+            return;
+        }
         let next = match event.key().as_str() {
             "PageDown" => true,
             "PageUp" => false,
@@ -483,7 +522,12 @@ pub fn App() -> impl IntoView {
             })
             .collect::<Vec<_>>();
         b::update_map(
-            &serde_json::to_string(&markers).unwrap(),
+            &serde_json::to_string(&if settings.get().activator {
+                Vec::new()
+            } else {
+                markers
+            })
+            .unwrap(),
             &selected
                 .get()
                 .map(|s| s.spot_id.to_string())
@@ -558,8 +602,19 @@ pub fn App() -> impl IntoView {
     Effect::new(move |_| {
         if ready.get() {
             station_path.set(b::show_station_path(
-                &settings.get().home_grid,
-                &serde_json::to_string(&selected.get()).unwrap(),
+                &if settings.get().activator {
+                    settings.get().activation_grid
+                } else {
+                    settings.get().home_grid
+                },
+                &if settings.get().activator && caller.get().is_empty() {
+                    "null".to_string()
+                } else if settings.get().activator {
+                    serde_json::json!({"activator": caller.get(), "grid6": caller_grid.get()})
+                        .to_string()
+                } else {
+                    serde_json::to_string(&selected.get()).unwrap()
+                },
             ));
         }
     });
@@ -568,28 +623,31 @@ pub fn App() -> impl IntoView {
         if !ready.get() {
             return;
         }
-        let card = selected.get().map(|selected| {
-            let latest = spots
-                .get()
-                .into_iter()
-                .filter(|spot| {
-                    spot.activator == selected.activator
-                        && spot.reference == selected.reference
-                        && spot.hz() == selected.hz()
-                        && spot.mode == selected.mode
-                })
-                .max_by(|a, b| a.spot_time.cmp(&b.spot_time));
-            let spot = latest.as_ref().unwrap_or(&selected);
-            let mut value = serde_json::to_value(spot).unwrap();
-            value["age"] = spot_age(spot, clock.get()).into();
-            value["operatorName"] = operator
-                .get()
-                .map(|info| info.name)
-                .unwrap_or_default()
-                .into();
-            value["lookupStatus"] = lookup_status.get().into();
-            value
-        });
+        let card = selected
+            .get()
+            .filter(|_| !settings.get().activator)
+            .map(|selected| {
+                let latest = spots
+                    .get()
+                    .into_iter()
+                    .filter(|spot| {
+                        spot.activator == selected.activator
+                            && spot.reference == selected.reference
+                            && spot.hz() == selected.hz()
+                            && spot.mode == selected.mode
+                    })
+                    .max_by(|a, b| a.spot_time.cmp(&b.spot_time));
+                let spot = latest.as_ref().unwrap_or(&selected);
+                let mut value = serde_json::to_value(spot).unwrap();
+                value["age"] = spot_age(spot, clock.get()).into();
+                value["operatorName"] = operator
+                    .get()
+                    .map(|info| info.name)
+                    .unwrap_or_default()
+                    .into();
+                value["lookupStatus"] = lookup_status.get().into();
+                value
+            });
         b::show_selected_station_card(&serde_json::to_string(&card).unwrap());
     });
 
@@ -602,67 +660,184 @@ pub fn App() -> impl IntoView {
     });
 
     let log_contact = move |_| {
-        if !log_readable.get_untracked() {
+        if !log_readable.get_untracked() || saving.get_untracked() || radio.busy.get_untracked() {
             return;
         }
-        let Some(spot) = selected.get_untracked() else {
+        let prefs = settings.get_untracked();
+        let activating = prefs.activator;
+        let incoming = caller.get_untracked().trim().to_uppercase();
+        let spot = selected.get_untracked();
+        let (contact_call, park, park_name) = if activating {
+            if !domain::valid_callsign(&incoming) {
+                notice.set("Enter a valid caller callsign".into());
+                return;
+            }
+            let park = prefs.activation_park.trim().to_uppercase();
+            if !domain::valid_park(&park) {
+                notice.set("Enter your activation park reference (for example US-1234)".into());
+                return;
+            }
+            (incoming, park.clone(), park)
+        } else if let Some(ref spot) = spot {
+            (
+                spot.activator.clone(),
+                spot.reference.clone(),
+                spot.park().to_string(),
+            )
+        } else {
             return;
         };
-        let Some(hz) = spot.hz() else {
-            notice.set("Cannot log an invalid frequency".into());
-            return;
-        };
-        let call = settings.get_untracked().call.trim().to_uppercase();
-        if call.is_empty() {
+        if prefs.call.trim().is_empty() {
             notice.set("Enter your callsign in Radio & station before logging".into());
             return;
         }
-        let timestamp = b::utc();
-        if domain::worked(&contacts.get_untracked(), &spot, &timestamp[..10]) {
-            notice.set("Already logged this station, park, band and mode on this UTC day".into());
-            return;
-        }
-        if sent.get_untracked().trim().is_empty() || received.get_untracked().trim().is_empty() {
+        let power = if prefs.power.trim().is_empty() {
+            None
+        } else {
+            match prefs.power.trim().parse::<f64>() {
+                Ok(w) if w.is_finite() && w > 0.0 => Some(w),
+                _ => {
+                    notice.set("Enter a positive transmit power in watts".into());
+                    return;
+                }
+            }
+        };
+        let sent_value = sent.get_untracked().trim().to_string();
+        let received_value = received.get_untracked().trim().to_string();
+        if sent_value.is_empty() || received_value.is_empty() {
             notice.set("Enter both signal reports".into());
             return;
         }
-        let contact = Contact {
-            id: js_sys::Math::random().to_string(),
-            call: spot.activator.clone(),
-            park: spot.reference.clone(),
-            park_name: spot.park().into(),
-            hz,
-            mode: spot.mode.clone(),
-            utc: timestamp,
-            rst_sent: sent.get_untracked().trim().into(),
-            rst_received: received.get_untracked().trim().into(),
-            station_call: call,
-            notes: {
-                let additional = notes.get_untracked();
-                let additional = additional.trim();
-                if additional.is_empty() {
-                    format!("POTA {}", spot.reference)
-                } else {
-                    format!("POTA {} {additional}", spot.reference)
-                }
-            },
+        let timestamp = b::utc();
+        let additional = notes.get_untracked();
+        let grid = if activating {
+            caller_grid.get_untracked()
+        } else {
+            operator
+                .get_untracked()
+                .map(|info| info.home_grid)
+                .unwrap_or_default()
         };
-        let mut next = contacts.get_untracked();
-        next.insert(0, contact);
-        match b::save(LOG_KEY, &serde_json::to_string(&next).unwrap()) {
-            Ok(()) => {
-                contacts.set(next);
-                notice.set(format!(
-                    "Saved {} · {} to your local log",
-                    spot.activator, spot.reference
-                ));
-            }
-            Err(e) => {
-                notice.set(format!(
-                    "Contact was NOT saved: {e}. Export a backup and check browser storage."
-                ));
-            }
+        if activating
+            && ((!grid.is_empty() && !domain::valid_grid(&grid))
+                || (!prefs.activation_grid.is_empty()
+                    && !domain::valid_grid(&prefs.activation_grid)))
+        {
+            notice.set(
+                "Use a valid 4, 6 or 8 character caller / activation grid, or leave it blank"
+                    .into(),
+            );
+            return;
         }
+        let selected_mode = manual_mode.get_untracked();
+        let manual_hz = manual_frequency
+            .get_untracked()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
+            .map(|v| (v * 1e6).round() as u64);
+        let fallback = if activating {
+            manual_hz.map(|hz| (hz, selected_mode.clone()))
+        } else {
+            spot.as_ref()
+                .and_then(|s| s.hz().map(|hz| (hz, s.mode.clone())))
+        };
+        if !radio.connected.get_untracked() && fallback.is_none() {
+            notice.set("Enter a valid frequency in MHz".into());
+            return;
+        }
+        saving.set(true);
+        spawn_local(async move {
+            let mut saved = false;
+            let actual = if radio.connected.get_untracked() {
+                radio.busy.set(true);
+                let result = match address(&prefs.address) {
+                    Ok(addr) => b::read_radio(addr).await,
+                    Err(e) => Err(e),
+                };
+                radio
+                    .finish(result.clone(), "Radio read for contact log")
+                    .await;
+                match result {
+                    Ok((hz, mode)) => {
+                        let requested = if activating {
+                            selected_mode.as_str()
+                        } else {
+                            spot.as_ref().map(|s| s.mode.as_str()).unwrap_or("")
+                        };
+                        let mode = domain::logged_mode(mode, requested);
+                        Some((hz, mode))
+                    }
+                    Err(e) => {
+                        notice.set(format!("Contact was NOT saved: radio read failed: {e}"));
+                        None
+                    }
+                }
+            } else {
+                fallback
+            };
+            if let Some((hz, mode)) = actual {
+                let contact = Contact {
+                    id: js_sys::Math::random().to_string(),
+                    call: contact_call.clone(),
+                    park: park.clone(),
+                    park_name,
+                    hz,
+                    mode,
+                    utc: timestamp,
+                    rst_sent: sent_value,
+                    rst_received: received_value,
+                    station_call: prefs.call.trim().to_uppercase(),
+                    notes: format!("POTA {park} {}", additional.trim())
+                        .trim()
+                        .to_string(),
+                    activator: activating,
+                    power_watts: power,
+                    grid,
+                    my_grid: if activating {
+                        prefs.activation_grid
+                    } else {
+                        prefs.home_grid
+                    },
+                };
+                let mut next = contacts.get_untracked();
+                if next.iter().any(|c| {
+                    c.activator == contact.activator
+                        && c.call.eq_ignore_ascii_case(&contact.call)
+                        && c.park == contact.park
+                        && domain::band(c.hz) == domain::band(contact.hz)
+                        && c.mode == contact.mode
+                        && c.utc.get(..10) == contact.utc.get(..10)
+                }) {
+                    notice.set(
+                        "Already logged this station, park, band and mode on this UTC day".into(),
+                    );
+                } else {
+                    next.insert(0, contact);
+                    match b::save(LOG_KEY, &serde_json::to_string(&next).unwrap()) {
+                        Ok(()) => {
+                            contacts.set(next);
+                            notice.set(format!("Saved {contact_call} / {park} to your local log"));
+                            saved = true;
+                            if activating {
+                                caller.set(String::new());
+                                notes.set(String::new());
+                            }
+                        }
+                        Err(e) => notice.set(format!(
+                            "Contact was NOT saved: {e}. Export a backup and check browser storage."
+                        )),
+                    }
+                }
+            }
+            saving.set(false);
+            if saved && activating {
+                gloo_timers::future::TimeoutFuture::new(0).await;
+                if let Some(input) = caller_input.get() {
+                    let _ = input.focus();
+                }
+            }
+        });
     };
 
     let start_station = move |_| {
@@ -732,7 +907,7 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="app-shell">
             <header class="topbar">
-                <a class="brand" href="./" aria-label="Field Station home"><span class="brand-mark">"⌁"</span><span>"FIELD STATION"<small>"PARKS ON THE AIR · HUNTER’S DESK"</small></span></a>
+                <a class="brand" href="./" aria-label="Field Station home"><span class="brand-mark">"⌁"</span><span>"FIELD STATION"<small>{move || if settings.get().activator { "PARKS ON THE AIR · ACTIVATOR’S DESK" } else { "PARKS ON THE AIR · HUNTER’S DESK" }}</small></span></a>
                 <nav aria-label="Workspace panes">
                     <button data-pane-target="cw-pane">"CW translator"</button>
                     <button data-pane-target="logging-pane">"Log contact"</button>
@@ -748,7 +923,7 @@ pub fn App() -> impl IntoView {
                 <Show when=move || !notice.get().is_empty()><div class="notice" role="status"><span>{move || notice.get()}</span><button aria-label="Dismiss notification" on:click=move |_| notice.set(String::new())>"×"</button></div></Show>
 
                 <div class="workspace">
-                    <div class="map-wrap"><div id="park-map" aria-label="Map of active POTA parks"></div><div class="map-caption"><span class="live-dot"></span>"LIVE PARKS · YOUR NEXT CONTACT IS OUT THERE"</div><button class="fit-button" on:click=move |_| b::fit_map()>"⌖ Fit parks"</button><div class="map-legend"><span class="cw">"● CW"</span><span class="ssb">"● SSB"</span><span class="data">"● DATA"</span></div></div>
+                    <div class="map-wrap"><div id="park-map" aria-label=move || if settings.get().activator { "Map of caller home grids and logged contacts" } else { "Map of active POTA parks" }></div><div class="map-caption"><span class="live-dot"></span>{move || if settings.get().activator { "ACTIVATOR / CALLER HOME GRIDS & LOGGED CONTACTS" } else { "LIVE PARKS · YOUR NEXT CONTACT IS OUT THERE" }}</div><button class="fit-button" on:click=move |_| b::fit_map()>{move || if settings.get().activator { "Fit contacts" } else { "⌖ Fit parks" }}</button><div class="map-legend"><Show when=move || settings.get().activator><span>"● Green: logged contacts / Gold: caller"</span></Show><Show when=move || !settings.get().activator><span class="cw">"● CW"</span><span class="ssb">"● SSB"</span><span class="data">"● DATA"</span></Show></div></div>
                     <div class="workspace-hint" id="layout-status" role="status">"Drag pane headers to arrange your desk · layout saved automatically"</div>
                     <FloatingPane id="cw-pane" title="CW translator">
                     <section class="decoder-panel"><div class="decoder-heading"><div><p class="eyebrow">"READ BETWEEN THE DITS"</p><h2>"CW listening desk"<span>"POWERED BY DEEPCW"</span></h2></div><button class="secondary" disabled=move || decoder_loading.get() || station_starting.get() on:click=move |_| {
@@ -788,7 +963,7 @@ pub fn App() -> impl IntoView {
                                 let freq = spot.hz().map(mhz).unwrap_or_else(|| "Invalid".into());
                                 let park = format!("{} · {}", spot.reference, spot.park());
                                 let class = format!("mode-badge {}", spot.mode.to_lowercase());
-                                view! { <button class="spot-row" class:selected=move || selected.get().is_some_and(|s| s.spot_id == id) disabled=move || radio.busy.get() on:click=move |_| select(item.clone())>
+                                view! { <button class="spot-row" class:selected=move || selected.get().is_some_and(|s| s.spot_id == id) disabled=move || radio.busy.get() || settings.get().activator || saving.get() on:click=move |_| select(item.clone())>
                                     <span class="spot-identity"><strong>{spot.activator.clone()}<Show when=move || domain::worked(&contacts.get(), &check, &today())><em>"✓ WORKED"</em></Show></strong><small title=park.clone()>{park.clone()}</small></span>
                                     <span class="frequency">{freq}<small>{spot.band()}</small></span><span><span class=class>{spot.mode.clone()}</span></span><span class="spot-time" title="Time since the latest POTA spot report">{move || spot_age(&age_spot, clock.get())}</span>
                                 </button> }
@@ -799,7 +974,20 @@ pub fn App() -> impl IntoView {
 
                     </FloatingPane>
                     <FloatingPane id="logging-pane" title="Log contact"><aside class="station-sidebar">
-                        <section class="selected-panel"><div class="section-label"><span>"01 / ON YOUR DIAL"</span><span class="tiny-dot"></span></div>
+                        <section class="selected-panel">
+                            <label>"Operating role"<select aria-label="Operating role" disabled=move || saving.get() prop:value=move || if settings.get().activator { "activator" } else { "hunter" } on:change=move |e| { settings.update(|s| s.activator = event_target_value(&e) == "activator"); notes.set(String::new()); }><option value="hunter">"Hunter"</option><option value="activator">"Activator"</option></select></label>
+                            <Show when=move || settings.get().activator>
+                                <label>"Your activation park"<input placeholder="US-1234" maxlength="20" prop:value=move || settings.get().activation_park on:input=move |e| settings.update(|s| s.activation_park = event_target_value(&e).trim().to_uppercase())/></label>
+                                <label>"Activation grid"<input placeholder="EM48ss" maxlength="8" prop:value=move || settings.get().activation_grid on:input=move |e| settings.update(|s| s.activation_grid = event_target_value(&e).trim().to_uppercase())/></label>
+                                <label>"Caller callsign"<input node_ref=caller_input aria-label="Caller callsign" autocomplete="off" spellcheck="false" maxlength="20" disabled=move || saving.get() prop:value=move || caller.get() on:input=move |e| { operator.set(None); caller_grid.set(String::new()); caller.set(event_target_value(&e).trim().to_uppercase()); } on:keydown=move |e| { if e.key() == "Enter" { e.prevent_default(); if let Some(input) = sent_input.get() { let _ = input.focus(); input.select(); } } }/></label>
+                                <div class="operator-lookup"><p role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong>{info.name}</strong><p>{info.qth}</p><p>{format!("Home grid: {}", info.home_grid)}</p><small>"Home-call record / "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}</a></small></div> })}</div>
+                                <label>"Caller grid (optional)"<input aria-label="Caller grid (optional)" placeholder="Lookup grid or enter received grid" maxlength="8" prop:value=move || caller_grid.get() on:input=move |e| caller_grid.set(event_target_value(&e).trim().to_uppercase())/></label>
+                                <a href=move || format!("https://www.qrz.com/db/{}", caller.get()) target="_blank" rel="noreferrer">"QRZ profile"</a>
+                                <div class="reports"><label>"Frequency (MHz)"<input aria-label="Frequency (MHz)" disabled=move || radio.connected.get() || saving.get() prop:value=move || manual_frequency.get() on:input=move |e| manual_frequency.set(event_target_value(&e))/></label><label>"QSO mode"<select aria-label="QSO mode" prop:value=move || manual_mode.get() on:change=move |e| { let value = event_target_value(&e); let rst = if value == "CW" || value == "RTTY" { "599" } else if value == "FT8" || value == "FT4" { "-10" } else { "59" }; sent.set(rst.into()); received.set(rst.into()); manual_mode.set(value); }>{["CW", "SSB", "FT8", "FT4", "RTTY", "AM", "FM", "DATA", "PSK31"].into_iter().map(|m| view! { <option>{m}</option> }).collect_view()}</select></label></div>
+                                <p class="radio-readback">{move || radio.dial.get().map(|(hz, mode)| format!("Last radio read: {} MHz / {mode}", mhz(hz))).unwrap_or_default()}</p>
+                                <p class="fine-print">"Enter callsign, then press Enter for RST. Tab moves to received RST. Connected radio frequency and mode are read again when saving; select digital QSO mode here. Caller locations are home grid centres."</p>
+                            </Show>
+                            <Show when=move || !settings.get().activator><div class="section-label"><span>"01 / ON YOUR DIAL"</span><span class="tiny-dot"></span></div>
                             {move || match selected.get() {
                                 None => view! { <div class="selection-empty"><span class="selection-icon">"⌖"</span><h2>"Follow a signal."</h2><p>"Select an activator on the map or in the list to start your next contact."</p></div> }.into_any(),
                                 Some(s) => {
@@ -814,12 +1002,14 @@ pub fn App() -> impl IntoView {
                                     }}</p><p class="spot-comment">{comments}</p><Show when=move || !settings.get().auto_tune><button class="primary full" disabled=move || !radio.connected.get() || radio.busy.get() on:click=move |_| { if let Some(spot) = selected.get_untracked() { radio.tune(spot); } }>{move || if radio.busy.get() { "Tuning…" } else { "⌁ Tune radio" }}</button></Show><Show when=move || settings.get().auto_tune><p class="fine-print" role="status">{move || radio.message.get()}</p></Show></div> }.into_any()
                                 }
                             }}
+                            </Show>
                         </section>
 
                         <section class="contact-panel"><p class="path-summary" role="status">{move || station_path.get()}</p>
-                            <div class="reports"><label>"RST sent"<input maxlength="8" prop:value=move || sent.get() on:input=move |e| sent.set(event_target_value(&e))/></label><label>"RST received"<input maxlength="8" prop:value=move || received.get() on:input=move |e| received.set(event_target_value(&e))/></label></div>
-                            <label class="notes-label">"Notes"<span class="note-prefix">{move || selected.get().map(|spot| format!("POTA {}", spot.reference)).unwrap_or_else(|| "POTA · select a station".into())}</span><input aria-label="Notes" placeholder="Additional notes…" prop:value=move || notes.get() on:input=move |e| notes.set(event_target_value(&e))/></label>
-                            <button class="primary full" disabled=move || selected.get().is_none() || !log_readable.get() || radio.busy.get() on:click=log_contact>"＋ Log contact"</button><p class="fine-print">"Uses submission time (UTC) and the selected spot’s frequency and mode."</p>
+                            <div class="reports"><label>"RST sent"<input node_ref=sent_input maxlength="8" prop:value=move || sent.get() on:input=move |e| sent.set(event_target_value(&e))/></label><label>"RST received"<input maxlength="8" prop:value=move || received.get() on:input=move |e| received.set(event_target_value(&e))/></label></div>
+                            <label class="notes-label">"Notes"<span class="note-prefix">{move || if settings.get().activator { format!("POTA {}", settings.get().activation_park) } else { selected.get().map(|spot| format!("POTA {}", spot.reference)).unwrap_or_else(|| "POTA · select a station".into()) }}</span><input aria-label="Notes" placeholder="Additional notes…" prop:value=move || notes.get() on:input=move |e| notes.set(event_target_value(&e))/></label>
+                            <label>"Transmit power (W)"<input aria-label="Transmit power (W)" type="number" min="0.1" step="any" placeholder="e.g. 100" prop:value=move || settings.get().power on:input=move |e| settings.update(|s| s.power = event_target_value(&e))/></label>
+                            <button class="primary full" disabled=move || (!settings.get().activator && selected.get().is_none()) || !log_readable.get() || radio.busy.get() || saving.get() on:click=log_contact>{move || if saving.get() { "Reading radio / saving..." } else { "Log contact" }}</button><p class="fine-print">"Uses submission time (UTC). Connected radio frequency and mode are read before saving; offline uses the form or selected spot. Power is entered in watts."</p>
                         </section>
 
                         <section class="radio-panel"><details><summary>"Radio & station"<span>"IC-718 / CI-V"</span></summary><label>"Your callsign"<input placeholder="e.g. W9ABC" maxlength="20" prop:value=move || settings.get().call on:input=move |e| settings.update(|s| s.call = event_target_value(&e).to_uppercase())/></label><label>"Home grid square"<input aria-label="Home grid square" placeholder="e.g. EM48 or EM48ss" maxlength="8" spellcheck="false" prop:value=move || settings.get().home_grid on:input=move |e| settings.update(|s| s.home_grid = event_target_value(&e).trim().to_uppercase())/></label><p class="fine-print">"4, 6 or 8 Maidenhead characters. Paths use grid centres."</p><div class="radio-settings"><label>"Baud rate"<select disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().baud.to_string() on:change=move |e| { if let Ok(value) = event_target_value(&e).parse() { settings.update(|s| s.baud = value); } }>{pota_radio::rig::BAUD_RATES.iter().map(|baud| view! { <option value=baud.to_string()>{baud.to_string()}</option> }).collect_view()}</select></label><label>"CI-V hex"<input maxlength="4" disabled=move || radio.connected.get() || radio.busy.get() prop:value=move || settings.get().address on:input=move |e| settings.update(|s| s.address = event_target_value(&e).to_uppercase())/></label></div>
@@ -838,7 +1028,7 @@ pub fn App() -> impl IntoView {
 
                 </div>
 
-                <FloatingPane id="log-pane" title="Contact log"><section class="log-panel"><div class="log-heading"><h2>"Contact log"<span>{move || contacts.get().len()}</span></h2><div><button class="secondary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station-backup.json", &serde_json::to_string_pretty(&contacts.get_untracked()).unwrap())>"Backup JSON"</button><button class="primary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station.adi", &domain::adif(&contacts.get_untracked()))>"↓ Export ADIF"</button></div></div><p class="fine-print log-help">"ADIF includes UTC, frequency, band, mode, reports and the POTA park reference. Import it into QRZ or your preferred logger. QRZ upload and POTA submission are not automatic."</p><div class="log-scroll"><table><thead><tr><th>"UTC"</th><th>"CALLSIGN"</th><th>"PARK"</th><th>"MHz"</th><th>"MODE"</th><th>"SENT / RCVD"</th><th>"NOTES"</th></tr></thead><tbody><For each=move || contacts.get() key=|c| c.id.clone() children=|c| view! { <tr><td>{c.utc.replace('T', " ").get(..19).unwrap_or("").to_string()}</td><td><strong>{c.call}</strong></td><td><span title=c.park_name>{c.park}</span></td><td class="frequency">{mhz(c.hz)}</td><td>{c.mode}</td><td>{format!("{} / {}", c.rst_sent, c.rst_received)}</td><td>{c.notes}</td></tr> }/></tbody></table></div><Show when=move || contacts.get().is_empty()><div class="empty-state"><strong>"Your first park is waiting."</strong><p>"Select an activator on the map and log your completed exchange."</p><button class="secondary" data-pane-target="spots-pane">"Find a station →"</button></div></Show></section></FloatingPane>
+                <FloatingPane id="log-pane" title="Contact log"><section class="log-panel"><div class="log-heading"><h2>"Contact log"<span>{move || contacts.get().len()}</span></h2><div><button class="secondary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station-backup.json", &serde_json::to_string_pretty(&contacts.get_untracked()).unwrap())>"Backup JSON"</button><button class="primary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station.adi", &domain::adif(&contacts.get_untracked()))>"↓ Export ADIF"</button></div></div><p class="fine-print log-help">"ADIF includes UTC, frequency, band, mode, reports, power, grids and your role’s POTA park reference. Import it into QRZ or your preferred logger. QRZ upload and POTA submission are not automatic."</p><div class="log-scroll"><table><thead><tr><th>"UTC"</th><th>"CALLSIGN"</th><th>"PARK"</th><th>"MHz"</th><th>"MODE"</th><th>"POWER"</th><th>"GRID"</th><th>"ROLE"</th><th>"SENT / RCVD"</th><th>"NOTES"</th></tr></thead><tbody><For each=move || contacts.get() key=|c| c.id.clone() children=|c| view! { <tr><td>{c.utc.replace('T', " ").get(..19).unwrap_or("").to_string()}</td><td><strong>{c.call}</strong></td><td><span title=c.park_name>{c.park}</span></td><td class="frequency">{mhz(c.hz)}</td><td>{c.mode}</td><td>{c.power_watts.map(|w| format!("{w} W")).unwrap_or_default()}</td><td>{c.grid}</td><td>{if c.activator { "Activator" } else { "Hunter" }}</td><td>{format!("{} / {}", c.rst_sent, c.rst_received)}</td><td>{c.notes}</td></tr> }/></tbody></table></div><Show when=move || contacts.get().is_empty()><div class="empty-state"><strong>"Your first park is waiting."</strong><p>"Select an activator on the map and log your completed exchange."</p><button class="secondary" data-pane-target="spots-pane">"Find a station →"</button></div></Show></section></FloatingPane>
             </main>
         </div>
     }

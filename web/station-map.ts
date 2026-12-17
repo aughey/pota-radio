@@ -12,6 +12,32 @@ import { gridSquare, stationGrid, greatCircle, distanceLabel } from "./station-p
 const source = new VectorSource({ wrapX: false });
 export const stationPathLayer = new VectorLayer({ source, zIndex: 5 });
 let previousKey = "", previousMessage = "";
+const contactSource = new VectorSource({ wrapX: false });
+export const contactLayer = new VectorLayer({ source: contactSource, zIndex: 4, visible: false });
+let contactKey = "";
+export function updateContactMap(contacts: any[], enabled: boolean) {
+  contactLayer.setVisible(enabled);
+  const key = JSON.stringify(contacts);
+  if (key === contactKey) return;
+  contactKey = key;
+  contactSource.clear();
+  const locations = new globalThis.Map<string, { center: number[], calls: Set<string> }>();
+  for (const contact of contacts.filter(c => c.activator)) {
+    const grid = gridSquare(contact.grid);
+    if (!grid) continue;
+    const location = locations.get(grid.grid) || { center: grid.center, calls: new Set<string>() };
+    location.calls.add(contact.call);
+    locations.set(grid.grid, location);
+  }
+  for (const [grid, location] of locations) {
+    const feature = new Feature(new Point(fromLonLat(location.center)));
+    feature.setStyle(new Style({
+      image: new Circle({ radius: 7, fill: new Fill({ color: "#26856b" }), stroke: new Stroke({ color: "#fff", width: 2 }) }),
+      text: new Text({ text: `${[...location.calls].join(" / ")} · ${grid}`, offsetY: -18, font: "600 12px system-ui", fill: new Fill({ color: "#154d40" }), stroke: new Stroke({ color: "#fff", width: 4 }) }),
+    }));
+    contactSource.addFeature(feature);
+  }
+}
 
 function marker(coordinate: number[], label: string, color: string) {
   const feature = new Feature(new Point(fromLonLat(coordinate)));
@@ -46,12 +72,16 @@ export function updateStationPath(map: Map, homeValue: string, spot: any) {
   source.clear();
   let message = "";
   if (!home) {
-    message = homeValue.trim() ? "Enter a valid 4, 6 or 8 character home grid." : "Set your home grid in Radio & station to show the path.";
-    if (target) panTo(map, target.center);
+    message = homeValue.trim() ? "Enter a valid 4, 6 or 8 character station grid." : "Set your station grid (activation grid or home grid) to show the path.";
+    if (target) {
+      square(target, target.center[0]);
+      marker(target.center, spot?.activator || target.grid, "#c58e3d");
+      panTo(map, target.center);
+    }
   } else {
     square(home, home.center[0]);
-    marker(home.center, `Home · ${home.grid}`, "#2366a2");
-    if (spot && !target) message = "No park grid or coordinates available for this station.";
+    marker(home.center, `Your station · ${home.grid}`, "#2366a2");
+    if (spot && !target) message = "No grid or coordinates available for this station.";
     else if (target) {
       const arc = greatCircle(home.center, target.center);
       const line = new Feature(new LineString(arc.coordinates.map(point => fromLonLat(point))));

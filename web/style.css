@@ -1410,3 +1410,9 @@ td { padding-top: 10px; padding-bottom: 10px; }
 .selected-station-card strong { font: 600 19px var(--mono); }
 .selected-station-card-name { font-size: 12px; line-height: 1.35; }
 .selected-station-card-age { font: 10px var(--mono); color: #526f89; }
+
+/* Keep manual activation controls aligned with the contact form. */
+.selected-panel > label, .selected-panel > .reports, .selected-panel > .operator-lookup, .selected-panel > .fine-print, .selected-panel > .radio-readback { margin: 10px 14px; }
+.selected-panel > label { display: flex; flex-direction: column; gap: 4px; }
+.selected-panel > a { display: inline-block; margin: 0 14px 8px; }
+.contact-panel > label:not(.notes-label) { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }

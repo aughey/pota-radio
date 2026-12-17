@@ -119,6 +119,49 @@ pub fn band(hz: u64) -> &'static str {
         .unwrap_or("Other")
 }
 
+pub fn valid_callsign(call: &str) -> bool {
+    (3..=20).contains(&call.len())
+        && call.split('/').all(|part| !part.is_empty())
+        && call.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+        && call.bytes().any(|b| b.is_ascii_digit())
+        && call.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+pub fn valid_grid(value: &str) -> bool {
+    let grid = value.to_ascii_uppercase();
+    let bytes = grid.as_bytes();
+    [4, 6, 8].contains(&bytes.len())
+        && bytes[..2].iter().all(|b| (b'A'..=b'R').contains(b))
+        && bytes[2..4].iter().all(u8::is_ascii_digit)
+        && (bytes.len() < 6 || bytes[4..6].iter().all(|b| (b'A'..=b'X').contains(b)))
+        && (bytes.len() < 8 || bytes[6..8].iter().all(u8::is_ascii_digit))
+}
+
+pub fn valid_park(park: &str) -> bool {
+    park.split_once('-').is_some_and(|(program, number)| {
+        !program.is_empty()
+            && program.bytes().all(|b| b.is_ascii_alphanumeric())
+            && number.len() >= 4
+            && number.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+pub fn logged_mode(actual: crate::rig::Mode, requested: &str) -> String {
+    use crate::rig::Mode;
+    match actual {
+        Mode::Usb | Mode::Lsb => {
+            if ["FT8", "FT4", "DATA", "DIGITAL", "PSK31"].contains(&requested) {
+                requested.into()
+            } else {
+                "SSB".into()
+            }
+        }
+        Mode::Cw | Mode::CwReverse => "CW".into(),
+        Mode::Rtty | Mode::RttyReverse => "RTTY".into(),
+        Mode::Am => "AM".into(),
+    }
+}
+
 pub fn radio_mode(mode: &str, hz: u64) -> Result<crate::rig::Mode, String> {
     use crate::rig::Mode;
     match mode.to_ascii_uppercase().as_str() {
@@ -150,11 +193,20 @@ pub struct Contact {
     pub rst_received: String,
     pub station_call: String,
     pub notes: String,
+    #[serde(default)]
+    pub activator: bool,
+    #[serde(default)]
+    pub power_watts: Option<f64>,
+    #[serde(default)]
+    pub grid: String,
+    #[serde(default)]
+    pub my_grid: String,
 }
 
 pub fn worked(contacts: &[Contact], spot: &Spot, day: &str) -> bool {
     contacts.iter().any(|c| {
-        c.call.eq_ignore_ascii_case(&spot.activator)
+        !c.activator
+            && c.call.eq_ignore_ascii_case(&spot.activator)
             && c.park == spot.reference
             && band(c.hz) == spot.band()
             && c.mode.eq_ignore_ascii_case(&spot.mode)
@@ -219,12 +271,33 @@ pub fn adif(contacts: &[Contact]) -> String {
             ("MODE", mode.into()),
             ("RST_SENT", c.rst_sent.clone()),
             ("RST_RCVD", c.rst_received.clone()),
-            ("SIG", "POTA".into()),
-            ("SIG_INFO", c.park.clone()),
-            ("POTA_REF", c.park.clone()),
             ("COMMENT", c.notes.clone()),
         ] {
             out.push_str(&field(key, &val));
+        }
+        for (key, value) in if c.activator {
+            [("MY_SIG", "POTA"), ("MY_SIG_INFO", c.park.as_str())]
+        } else {
+            [("SIG", "POTA"), ("SIG_INFO", c.park.as_str())]
+        } {
+            out.push_str(&field(key, value));
+        }
+        out.push_str(&field(
+            if c.activator {
+                "MY_POTA_REF"
+            } else {
+                "POTA_REF"
+            },
+            &c.park,
+        ));
+        if let Some(watts) = c.power_watts {
+            out.push_str(&field("TX_PWR", &watts.to_string()));
+        }
+        if !c.grid.is_empty() {
+            out.push_str(&field("GRIDSQUARE", &c.grid));
+        }
+        if !c.my_grid.is_empty() {
+            out.push_str(&field("MY_GRIDSQUARE", &c.my_grid));
         }
         if c.mode == "FT4" {
             out.push_str("<SUBMODE:3>FT4");
@@ -250,6 +323,68 @@ mod tests {
             rst_received: "579".into(),
             station_call: "N0CALL".into(),
             notes: "good copy".into(),
+            activator: false,
+            power_watts: None,
+            grid: String::new(),
+            my_grid: String::new(),
+        }
+    }
+    #[test]
+    fn legacy_logs_load_with_new_fields_absent() {
+        let mut value = serde_json::to_value(contact()).unwrap();
+        for field in ["activator", "power_watts", "grid", "my_grid"] {
+            value.as_object_mut().unwrap().remove(field);
+        }
+        let loaded: Contact = serde_json::from_value(value).unwrap();
+        assert!(!loaded.activator);
+        assert_eq!(loaded.power_watts, None);
+        assert!(loaded.grid.is_empty());
+        assert!(adif(&[loaded]).contains("<SIG_INFO:7>US-1234"));
+    }
+    #[test]
+    fn activator_export_records_own_park_power_and_both_grids() {
+        let mut c = contact();
+        c.activator = true;
+        c.power_watts = Some(12.5);
+        c.grid = "FN31PR".into();
+        c.my_grid = "EM48SS".into();
+        let exported = adif(&[c]);
+        for field in [
+            "<MY_SIG:4>POTA",
+            "<MY_SIG_INFO:7>US-1234",
+            "<MY_POTA_REF:7>US-1234",
+            "<TX_PWR:4>12.5",
+            "<GRIDSQUARE:6>FN31PR",
+            "<MY_GRIDSQUARE:6>EM48SS",
+        ] {
+            assert!(exported.contains(field), "{exported}");
+        }
+        assert!(!exported.contains("<SIG_INFO:"));
+        assert!(!exported.contains("<POTA_REF:"));
+    }
+    #[test]
+    fn readback_mode_normalizes_reverse_modes_and_preserves_digital_sideband() {
+        use crate::rig::Mode;
+        assert_eq!(logged_mode(Mode::CwReverse, "SSB"), "CW");
+        assert_eq!(logged_mode(Mode::RttyReverse, "CW"), "RTTY");
+        assert_eq!(logged_mode(Mode::Usb, "FT4"), "FT4");
+        assert_eq!(logged_mode(Mode::Lsb, "CW"), "SSB");
+        assert_eq!(logged_mode(Mode::Cw, "FT8"), "CW");
+    }
+    #[test]
+    fn activator_inputs_allow_portable_calls_and_international_parks() {
+        assert!(valid_callsign("EA8/K1ABC/P"));
+        assert!(valid_park("US-12345"));
+        assert!(valid_park("G-0001"));
+        assert!(!valid_callsign("<K1ABC>"));
+        assert!(!valid_callsign("ABC"));
+        assert!(!valid_park("US-"));
+        assert!(!valid_park("US-ABCD"));
+        for grid in ["EM48", "fn31pr", "AA00AA00"] {
+            assert!(valid_grid(grid));
+        }
+        for grid in ["", "EM", "EM48ZQ", "SS00", "EM48SS4"] {
+            assert!(!valid_grid(grid));
         }
     }
     #[test]

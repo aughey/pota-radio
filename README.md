@@ -4,7 +4,7 @@
 [GitHub repository](https://github.com/aughey/pota-radio) ·
 [Pages deployment](https://github.com/aughey/pota-radio/actions/workflows/pages.yml)
 
-A browser-based POTA hunting desk written in Rust and Leptos CSR. OpenLayers
+A browser-based POTA hunting and activation desk written in Rust and Leptos CSR. OpenLayers
 shows OpenStreetMap tiles and live POTA activators. Connect an IC-718, select
 a spot to tune, decode CW from a local sound device, and save contacts.
 
@@ -143,13 +143,51 @@ to release audio.
   stays unchanged. This does not prevent manually clicking a contacted station.
   Mode and frequency commands are serialized, ACKed, and read back. Connection
   reads the dial without changing it. Failed commands close the session before
-  another command can reuse it. Only the last explicit readback is displayed;
+  another command can reuse it. Only the last explicit readback (connection, tuning or contact save) is displayed;
   changes made using the radio's dial are not background-polled.
 - IC-718 frequency limit is 30 kHz–29.999999 MHz. Other-band spots can still be
   viewed and logged, but tuning is rejected before issuing any command. SSB
   selects LSB below 10 MHz and USB above. FT8/FT4 select USB; no digital-mode
   audio frequency offset is added to POTA's reported dial frequency. Unsupported
   modes display an error. No transmit, PTT or RF power control is exposed.
+
+## Activating
+
+Choose **Activator** in the contact pane's **Operating role** selector. Enter your
+activation park reference and activation grid (the park's Maidenhead grid, not
+your home grid), and set your callsign under Radio & station. The role, park,
+activation grid and transmit power are remembered across reloads.
+
+Enter an incoming caller's callsign. The existing free HamDB / Callook lookup
+runs automatically and fills the optional caller grid. Press **Enter** to move
+to RST sent, then **Tab** to RST received. You can correct the caller grid or
+enter a grid received on air. Lookup failure or a missing grid does not prevent
+logging. After a successful save, callsign and notes clear and focus returns to
+the caller field; park, reports, frequency, mode and power remain for the next QSO.
+
+With a connected radio, **Log contact** reads the current dial frequency and mode
+before saving, including changes made with the radio's dial. A failed radio read
+leaves the contact unsaved and retains the form for retry. Without a radio,
+enter the actual frequency in MHz and QSO mode yourself. For digital operation,
+select FT8/FT4/etc. in QSO mode: the radio reports the underlying sideband rather
+than the digital protocol. Enter transmit power in watts in either operating
+role; blank power is unknown and is omitted from ADIF. Power is not read from
+or set on the radio.
+
+Activator mode replaces live park markers with logged activator contacts in green
+and the current caller in gold. **Fit contacts** fits all located activator
+contacts in the local log. Locations use grid centres; callbook grids describe
+home license locations, which may differ from where a portable caller is
+operating. Contacts without a grid remain in the log but have no map marker.
+Set your activation grid to see the path and distance to the caller. Live spot
+selection and Page Up/Down navigation are inactive while activating.
+
+Activator contacts include your park as `MY_SIG=POTA`, `MY_SIG_INFO` and
+`MY_POTA_REF` in ADIF. Hunter contacts keep the contacted park's `SIG`,
+`SIG_INFO` and `POTA_REF`. Both roles export power as `TX_PWR`, caller grid as
+`GRIDSQUARE`, and your grid as `MY_GRIDSQUARE` when available. JSON backups
+include role, power and grids; existing logs without these fields still load.
+Field meanings follow the [ADIF specification](https://adif.org/318/ADIF_318.htm).
 
 ## CW
 
@@ -175,7 +213,7 @@ contact notes with the provided button, then review it before logging.
 
 ## Contact log
 
-Selecting an activator automatically looks up the operator using the free HamDB
+Selecting an activator, or entering a caller in Activator mode, automatically looks up the operator using the free HamDB
 API, with a Callook/FCC fallback for U.S. calls. No account or API key is required.
 The contact pane displays name, license QTH, class/status and home grid, with
 source attribution. These describe the home-call record, not the activated park.
@@ -191,9 +229,9 @@ Every newly saved contact's notes start with `POTA <park reference>`, such as
 Typed notes and decoded text follow it; it is included in the local log, JSON
 backup and ADIF COMMENT even when no additional notes are entered.
 
-Confirm the exchange, reports and selected spot, set contact time with Now when
-needed, and press Log contact. Time is UTC; the selected spot supplies frequency,
-mode and park. Storage success is checked before reporting a saved contact.
+Confirm the exchange, reports and park, and press Log contact. Time is UTC at
+submission. A connected radio supplies fresh frequency and mode; offline hunting
+uses the selected spot, and offline activating uses the entered frequency/mode. Storage success is checked before reporting a saved contact.
 Worked status is per UTC day, callsign, park, band and mode. Duplicate contacts
 with that same combination are blocked. The log is local to this browser/site;
 clearing site data removes it. Export ADIF or JSON backups regularly.

@@ -1,5 +1,5 @@
 import { initPaneLayout } from "./pane-layout.js";
-import { stationPathLayer, updateStationPath } from "./station-map";
+import { stationPathLayer, updateStationPath, contactLayer, updateContactMap } from "./station-map";
 import { initSelectedStationCard, updateSelectedStationCard } from "./selected-station-card";
 export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
@@ -74,7 +74,7 @@ export function initMap(callback: (id: string) => void) {
   initPaneLayout();
   map = new Map({
     target: "park-map",
-    layers: [new TileLayer({ source: new OSM(), preload: 0 }), layer, stationPathLayer],
+    layers: [new TileLayer({ source: new OSM(), preload: 0 }), layer, contactLayer, stationPathLayer],
     view: new View({ center: fromLonLat([-96, 38]), zoom: 4 }),
     controls: undefined,
   });
@@ -123,14 +123,18 @@ export function updateMap(json: string, selected: string) {
   );
 }
 export function fitMap() {
-  if (source.getFeatures().length)
+  const fitSource = contactLayer.getVisible() ? contactLayer.getSource()! : source;
+  if (fitSource.getFeatures().length)
     map
       .getView()
-      .fit(source.getExtent(), {
+      .fit(fitSource.getExtent(), {
         padding: [65, 65, 65, 65],
         maxZoom: 10,
         duration: 350,
       });
+}
+export function showContactMap(json: string, enabled: boolean) {
+  updateContactMap(JSON.parse(json), enabled);
 }
 export function showStationPath(homeGrid: string, json: string) {
   return updateStationPath(map, homeGrid, JSON.parse(json));
