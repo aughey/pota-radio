@@ -355,14 +355,11 @@ pub fn App() -> impl IntoView {
             }
         });
     });
-    let visible = Memo::new(move |_| {
+    let filtered_stations = Memo::new(move |_| {
         let band = band.get();
         let mode = mode.get();
         let region = region.get();
         let search = search.get();
-        let hide = hide_worked.get();
-        let log = contacts.get();
-        let day = today();
         let now = clock.get();
         spots
             .get()
@@ -376,8 +373,17 @@ pub fn App() -> impl IntoView {
                 now - time <= 1_800_000.0
                     && s.matches(&band, &mode, &search)
                     && s.matches_region(&region)
-                    && (!hide || !domain::worked(&log, s, &day))
             })
+            .collect::<Vec<_>>()
+    });
+    let visible = Memo::new(move |_| {
+        let hide = hide_worked.get();
+        let log = contacts.get();
+        let day = today();
+        filtered_stations
+            .get()
+            .into_iter()
+            .filter(|spot| !hide || !domain::worked(&log, spot, &day))
             .collect::<Vec<_>>()
     });
 
@@ -423,34 +429,14 @@ pub fn App() -> impl IntoView {
         if event.repeat() || radio.busy.get_untracked() {
             return;
         }
-        let stations = visible.get_untracked();
-        if stations.is_empty() {
-            return;
-        }
-        let current = selected
-            .get_untracked()
-            .and_then(|spot| stations.iter().position(|s| s.spot_id == spot.spot_id));
+        // Keep worked rows as position anchors even when Hide worked is on.
+        let stations = filtered_stations.get_untracked();
+        let current = selected.get_untracked();
         let day = &b::utc()[..10];
         let log = contacts.get_untracked();
-        for step in 1..=stations.len() {
-            let index = match current {
-                Some(index) if next => (index + step) % stations.len(),
-                Some(index) => (index + stations.len() - step) % stations.len(),
-                None if next => step - 1,
-                None => stations.len() - step,
-            };
-            if current == Some(index) {
-                continue;
-            }
-            let spot = &stations[index];
-            if log.iter().any(|contact| {
-                contact.utc.starts_with(day) && contact.call.eq_ignore_ascii_case(&spot.activator)
-            }) {
-                continue;
-            }
-            select(spot.clone());
+        if let Some(index) = domain::next_unworked(&stations, current.as_ref(), &log, day, next) {
+            select(stations[index].clone());
             b::reveal_selected_station();
-            break;
         }
     });
     on_cleanup(move || station_keys.remove());

@@ -162,6 +162,40 @@ pub fn worked(contacts: &[Contact], spot: &Spot, day: &str) -> bool {
     })
 }
 
+pub fn next_unworked(
+    stations: &[Spot],
+    selected: Option<&Spot>,
+    contacts: &[Contact],
+    day: &str,
+    forward: bool,
+) -> Option<usize> {
+    if stations.is_empty() {
+        return None;
+    }
+    let current = selected.and_then(|selected| {
+        stations
+            .iter()
+            .position(|spot| spot.spot_id == selected.spot_id)
+            .or_else(|| {
+                // A new spot report can replace the selected station's report ID.
+                stations.iter().position(|spot| {
+                    spot.activator.eq_ignore_ascii_case(&selected.activator)
+                        && spot.reference == selected.reference
+                        && spot.hz() == selected.hz()
+                        && spot.mode.eq_ignore_ascii_case(&selected.mode)
+                })
+            })
+    });
+    (1..=stations.len())
+        .map(|step| match current {
+            Some(index) if forward => (index + step) % stations.len(),
+            Some(index) => (index + stations.len() - step) % stations.len(),
+            None if forward => step - 1,
+            None => stations.len() - step,
+        })
+        .find(|&index| current != Some(index) && !worked(contacts, &stations[index], day))
+}
+
 fn field(name: &str, value: &str) -> String {
     // UTF-8 field lengths are bytes; replace controls, retain non-ASCII park names.
     let value: String = value.chars().filter(|c| !c.is_control()).collect();
@@ -226,6 +260,119 @@ mod tests {
         assert!(!s.matches("40m", "CW", ""));
         assert!(worked(&[contact()], &s, "2026-12-16"));
         assert!(!worked(&[contact()], &s, "2026-12-17"));
+    }
+    fn navigation_spots() -> Vec<Spot> {
+        (0..7)
+            .map(|index| {
+                serde_json::from_value(serde_json::json!({
+                    "spotId": index,
+                    "activator": format!("K{index}ABC"),
+                    "frequency": "14062.5",
+                    "mode": "CW",
+                    "reference": "US-1234",
+                    "spotTime": "2026-12-16T19:00:00"
+                }))
+                .unwrap()
+            })
+            .collect()
+    }
+    fn logged(spot: &Spot) -> Contact {
+        Contact {
+            call: spot.activator.clone(),
+            park: spot.reference.clone(),
+            hz: spot.hz().unwrap(),
+            mode: spot.mode.clone(),
+            ..contact()
+        }
+    }
+    #[test]
+    fn navigation_skips_worked_rows_before_wrapping_in_both_directions() {
+        let stations = navigation_spots();
+        let log = vec![logged(&stations[3])];
+        let day = "2026-12-16";
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[2]), &log, day, true),
+            Some(4)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[4]), &log, day, false),
+            Some(2)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[6]), &log, day, true),
+            Some(0)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[0]), &log, day, false),
+            Some(6)
+        );
+        let mut index = 0;
+        let mut visited = vec![index];
+        for _ in 0..5 {
+            index = next_unworked(&stations, Some(&stations[index]), &log, day, true).unwrap();
+            visited.push(index);
+        }
+        assert_eq!(visited, vec![0, 1, 2, 4, 5, 6]);
+    }
+    #[test]
+    fn navigation_keeps_a_newly_worked_station_as_an_anchor() {
+        let stations = navigation_spots();
+        let log = vec![logged(&stations[2]), logged(&stations[3])];
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[2]), &log, "2026-12-16", true),
+            Some(4)
+        );
+        let mut old_report = stations[2].clone();
+        old_report.spot_id = 999;
+        assert_eq!(
+            next_unworked(&stations, Some(&old_report), &log, "2026-12-16", true),
+            Some(4)
+        );
+    }
+    #[test]
+    fn navigation_uses_the_same_worked_definition_as_the_list() {
+        let mut stations = navigation_spots();
+        let log = vec![logged(&stations[1])];
+        stations[2].activator = stations[1].activator.clone();
+        stations[2].reference = "US-5678".into();
+        stations[3].activator = stations[1].activator.clone();
+        stations[3].frequency = "7050".into();
+        stations[4].activator = stations[1].activator.clone();
+        stations[4].mode = "SSB".into();
+        let day = "2026-12-16";
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[0]), &log, day, true),
+            Some(2)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[2]), &log, day, true),
+            Some(3)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[3]), &log, day, true),
+            Some(4)
+        );
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[0]), &log, "2026-12-17", true),
+            Some(1)
+        );
+    }
+    #[test]
+    fn navigation_handles_empty_and_fully_worked_lists() {
+        let stations = navigation_spots();
+        let log = stations.iter().map(logged).collect::<Vec<_>>();
+        let day = "2026-12-16";
+        assert_eq!(next_unworked(&[], None, &[], day, true), None);
+        assert_eq!(
+            next_unworked(&stations, Some(&stations[2]), &log, day, true),
+            None
+        );
+        assert_eq!(
+            next_unworked(&stations[..1], Some(&stations[0]), &[], day, true),
+            None
+        );
+        assert_eq!(next_unworked(&stations, None, &[], day, true), Some(0));
+        assert_eq!(next_unworked(&stations, None, &[], day, false), Some(6));
     }
     #[test]
     fn region_filters_use_park_location_even_for_visiting_operators() {
