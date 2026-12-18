@@ -72,7 +72,7 @@ export function updateStationPath(map: Map, homeValue: string, spot: any) {
       square(target, destination[0]);
       marker(destination, "", "#c58e3d");
       message = `${home.grid} → ${target.grid} · ${distance} (grid centres)`;
-      panTo(map, arc.coordinates[64]);
+      panTo(map, destination);
     }
     if (!target) panTo(map, home.center);
   }
