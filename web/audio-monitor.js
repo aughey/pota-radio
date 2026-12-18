@@ -114,7 +114,7 @@ export function mountAudioMonitor() {
     if (!root || root.childElementCount) return;
     root.className = 'audio-monitor';
     root.innerHTML = `
-      <details open><summary>Experimental · filtered audio playback</summary>
+      <details><summary>Experimental · filtered audio playback</summary>
       <p>Use headphones or a receive-only output. A radio transmit audio device can feed audio back into the radio. The CW decoder keeps receiving the original audio.</p>
       <label>Playback output<select data-output aria-label="Playback output"></select></label>
       <div class="monitor-actions"><button type="button" data-play disabled>Play received audio</button>
