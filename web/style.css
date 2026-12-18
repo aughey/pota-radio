@@ -856,6 +856,7 @@ h2 {
   max-width: 800px;
 }
 .log-scroll {
+  max-height: 190px;
   overflow: auto;
 }
 table {
