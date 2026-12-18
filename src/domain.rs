@@ -201,6 +201,10 @@ pub struct Contact {
     pub grid: String,
     #[serde(default)]
     pub my_grid: String,
+    #[serde(default)]
+    pub map_location: Option<[f64; 2]>,
+    #[serde(default)]
+    pub park_grid: String,
 }
 
 pub fn worked(contacts: &[Contact], spot: &Spot, day: &str) -> bool {
@@ -326,6 +330,8 @@ mod tests {
             activator: false,
             power_watts: None,
             grid: String::new(),
+            map_location: None,
+            park_grid: String::new(),
             my_grid: String::new(),
         }
     }

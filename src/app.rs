@@ -358,6 +358,7 @@ pub fn App() -> impl IntoView {
 
     Effect::new(move |_| {
         if ready.get() {
+            clock.get();
             b::show_contact_map(
                 &serde_json::to_string(&contacts.get()).unwrap(),
                 activating.get(),
@@ -826,6 +827,23 @@ pub fn App() -> impl IntoView {
                     activator: activating,
                     power_watts: power,
                     grid,
+                    map_location: spot.as_ref().filter(|_| !activating).and_then(|s| {
+                        s.longitude
+                            .zip(s.latitude)
+                            .filter(|(lon, lat)| {
+                                lon.is_finite()
+                                    && lat.is_finite()
+                                    && lon.abs() <= 180.0
+                                    && lat.abs() <= 90.0
+                            })
+                            .map(|(lon, lat)| [lon, lat])
+                    }),
+                    park_grid: spot
+                        .as_ref()
+                        .filter(|_| !activating)
+                        .and_then(|s| s.grid6.as_ref().or(s.grid4.as_ref()))
+                        .cloned()
+                        .unwrap_or_default(),
                     my_grid: if activating {
                         prefs.activation_grid
                     } else {
@@ -956,7 +974,7 @@ pub fn App() -> impl IntoView {
                 <Show when=move || !notice.get().is_empty()><div class="notice" role="status"><span>{move || notice.get()}</span><button aria-label="Dismiss notification" on:click=move |_| notice.set(String::new())>"×"</button></div></Show>
 
                 <div class="workspace">
-                    <div class="map-wrap"><div id="park-map" aria-label=move || if settings.get().activator { "Map of caller home grids and logged contacts" } else { "Map of active POTA parks" }></div><div class="map-caption"><span class="live-dot"></span>{move || if settings.get().activator { "ACTIVATOR / CALLER HOME GRIDS & LOGGED CONTACTS" } else { "LIVE PARKS · YOUR NEXT CONTACT IS OUT THERE" }}</div><button class="fit-button" on:click=move |_| b::fit_map()>{move || if settings.get().activator { "Fit contacts" } else { "⌖ Fit parks" }}</button><div class="map-legend"><Show when=move || settings.get().activator><span>"● Green: logged contacts / Gold: caller"</span></Show><Show when=move || !settings.get().activator><span class="cw">"● CW"</span><span class="ssb">"● SSB"</span><span class="data">"● DATA"</span></Show></div></div>
+                    <div class="map-wrap"><div id="park-map" aria-label=move || if settings.get().activator { "Map of caller home grids and logged contacts" } else { "Map of active POTA parks and contacts from the last 24 hours" }></div><div class="map-caption"><span class="live-dot"></span>{move || if settings.get().activator { "ACTIVATOR / CALLER HOME GRIDS & LOGGED CONTACTS" } else { "LIVE PARKS · YOUR NEXT CONTACT IS OUT THERE" }}</div><button class="fit-button" on:click=move |_| b::fit_map()>{move || if settings.get().activator { "Fit contacts" } else { "⌖ Fit parks" }}</button><div class="map-legend"><Show when=move || settings.get().activator><span>"● Green: contacts in last 24h / Gold: caller"</span></Show><Show when=move || !settings.get().activator><span>"Green stars: contacts in last 24h"</span><span class="cw">"● CW"</span><span class="ssb">"● SSB"</span><span class="data">"● DATA"</span></Show></div></div>
                     <div class="workspace-hint" id="layout-status" role="status">"Drag pane headers to arrange your desk · layout saved automatically"</div>
                     <FloatingPane id="cw-pane" title="CW translator">
                     <section class="decoder-panel"><div class="decoder-heading"><div><p class="eyebrow">"READ BETWEEN THE DITS"</p><h2>"CW listening desk"<span>"POWERED BY DEEPCW"</span></h2></div><button class="secondary" disabled=move || decoder_loading.get() || station_starting.get() on:click=move |_| {

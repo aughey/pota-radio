@@ -1,7 +1,8 @@
 import { initPaneLayout } from "./pane-layout.js";
 export { initDecoder, mountDecoder, clearDecoder, startAudio, stopAudio, stopDecoder, mountAudioMonitor } from './cw-audio.js';
-import { stationPathLayer, updateStationPath, contactLayer, updateContactMap } from "./station-map";
+import { stationPathLayer, updateStationPath } from "./station-map";
 import { initSelectedStationCard, updateSelectedStationCard } from "./selected-station-card";
+import { createContactLayer } from "./contact-layer.js";
 import { createSpotLayer } from "./spot-layer.js";
 export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
@@ -9,6 +10,7 @@ import View from "ol/View.js";
 import TileLayer from "ol/layer/Tile.js";
 import OSM from "ol/source/OSM.js";
 import { fromLonLat } from "ol/proj.js";
+import { createEmpty, extend, isEmpty } from "ol/extent.js";
 import "ol/ol.css";
 
 let map: Map;
@@ -30,6 +32,8 @@ export function revealSelectedStation() {
   });
 }
 const { source, layer, update: updateSpots } = createSpotLayer();
+const { layer: contactLayer, update: updateContactMap } = createContactLayer();
+let activatorMap = false;
 let selection = "";
 let choose: (id: string) => void;
 
@@ -70,18 +74,22 @@ export function updateMap(json: string, selected: string) {
   updateSpots(JSON.parse(json), selected);
 }
 export function fitMap() {
-  const fitSource = contactLayer.getVisible() ? contactLayer.getSource()! : source;
-  if (fitSource.getFeatures().length)
+  const extent = createEmpty();
+  for (const fitSource of activatorMap ? [contactLayer.getSource()!] : [source, contactLayer.getSource()!]) {
+    if (fitSource.getFeatures().length) extend(extent, fitSource.getExtent());
+  }
+  if (!isEmpty(extent))
     map
       .getView()
-      .fit(fitSource.getExtent(), {
+      .fit(extent, {
         padding: [65, 65, 65, 65],
         maxZoom: 10,
         duration: 350,
       });
 }
 export function showContactMap(json: string, enabled: boolean) {
-  updateContactMap(JSON.parse(json), enabled);
+  activatorMap = enabled;
+  updateContactMap(JSON.parse(json));
 }
 export function showStationPath(homeGrid: string, json: string) {
   return updateStationPath(map, homeGrid, JSON.parse(json));
