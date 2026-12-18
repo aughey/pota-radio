@@ -3,7 +3,7 @@
 let active;
 let outputDevices = [];
 let outputId = '';
-const settings = { bandpass: true, center: 700, bandwidth: 200, notch: false, notchHz: 1000, notchWidth: 50, bypass: false, volume: 0.15 };
+const settings = { bandpass: true, center: 700, bandwidth: 200, notch: false, notchHz: 1000, notchWidth: 50, bypass: false, volume: 0.90 };
 const bounds = { center: [200, 3000], bandwidth: [50, 3000], notchHz: [100, 4000], notchWidth: [10, 500], volume: [0, 0.5] };
 
 export function monitorSettings(values) {
