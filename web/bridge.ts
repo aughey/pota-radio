@@ -1,17 +1,13 @@
 import { initPaneLayout } from "./pane-layout.js";
 import { stationPathLayer, updateStationPath, contactLayer, updateContactMap } from "./station-map";
 import { initSelectedStationCard, updateSelectedStationCard } from "./selected-station-card";
+import { createSpotLayer } from "./spot-layer.js";
 export { lookupCallsign } from "./callsign-lookup.js";
 import Map from "ol/Map.js";
 import View from "ol/View.js";
 import TileLayer from "ol/layer/Tile.js";
-import VectorLayer from "ol/layer/Vector.js";
 import OSM from "ol/source/OSM.js";
-import VectorSource from "ol/source/Vector.js";
-import Feature from "ol/Feature.js";
-import Point from "ol/geom/Point.js";
 import { fromLonLat } from "ol/proj.js";
-import { Style, Circle, Fill, Stroke, Text } from "ol/style.js";
 import "ol/ol.css";
 
 let map: Map;
@@ -32,42 +28,9 @@ export function revealSelectedStation() {
     else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
   });
 }
-const source = new VectorSource();
+const { source, layer, update: updateSpots } = createSpotLayer();
 let selection = "";
-let currentSpots: any[] = [];
 let choose: (id: string) => void;
-const colors: Record<string, string> = {
-  CW: "#f1b95b",
-  SSB: "#75a1cf",
-  FT8: "#a7b5fa",
-  FT4: "#a7b5fa",
-};
-const layer = new VectorLayer({
-  source,
-  style: (feature) => {
-    const spot = feature.get("spot");
-    const selected = String(spot.spotId) === selection;
-    const color = colors[spot.mode] || "#bad4db";
-    return new Style({
-      image: new Circle({
-        radius: selected ? 12 : 8,
-        fill: new Fill({ color: spot.worked ? "#889095" : color }),
-        stroke: new Stroke({
-          color: selected ? "#fff" : "#182a3d",
-          width: selected ? 3 : 2,
-        }),
-      }),
-      text: new Text({
-        text: `${spot.activator}\n${spot.age || ""}`,
-        offsetY: -21,
-        font: "600 12px system-ui",
-        fill: new Fill({ color: "#152435" }),
-        stroke: new Stroke({ color: "#ffffffef", width: 4 }),
-      }),
-      zIndex: selected ? 100 : 1,
-    });
-  },
-});
 
 export function initMap(callback: (id: string) => void) {
   choose = callback;
@@ -82,7 +45,7 @@ export function initMap(callback: (id: string) => void) {
   map.on("singleclick", (event) => {
     // At shared parks, repeated clicks cycle through all activators at the point.
     const hits = map
-      .getFeaturesAtPixel(event.pixel, { hitTolerance: 8 })
+      .getFeaturesAtPixel(event.pixel, { hitTolerance: 8, layerFilter: candidate => candidate === layer })
       .filter((f) => f.get("spot"));
     if (!hits.length) return;
     const index = hits.findIndex(
@@ -91,7 +54,8 @@ export function initMap(callback: (id: string) => void) {
     choose(String(hits[(index + 1) % hits.length].get("spot").spotId));
   });
   map.on("pointermove", (event) => {
-    map.getTargetElement().style.cursor = map.hasFeatureAtPixel(event.pixel)
+    if (event.dragging || map.getView().getAnimating() || map.getView().getInteracting()) return;
+    map.getTargetElement().style.cursor = map.hasFeatureAtPixel(event.pixel, { layerFilter: candidate => candidate === layer })
       ? "pointer"
       : "";
   });
@@ -101,26 +65,8 @@ export function initMap(callback: (id: string) => void) {
 }
 
 export function updateMap(json: string, selected: string) {
-  currentSpots = JSON.parse(json);
   selection = selected;
-  source.clear();
-  source.addFeatures(
-    currentSpots
-      .filter(
-        (s) =>
-          Number.isFinite(s.latitude) &&
-          Number.isFinite(s.longitude) &&
-          Math.abs(s.latitude) <= 90 &&
-          Math.abs(s.longitude) <= 180,
-      )
-      .map(
-        (s) =>
-          new Feature({
-            geometry: new Point(fromLonLat([s.longitude, s.latitude])),
-            spot: s,
-          }),
-      ),
-  );
+  updateSpots(JSON.parse(json), selected);
 }
 export function fitMap() {
   const fitSource = contactLayer.getVisible() ? contactLayer.getSource()! : source;
