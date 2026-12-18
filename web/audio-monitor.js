@@ -126,7 +126,7 @@ export function mountAudioMonitor() {
       <label><input type="checkbox" data-setting="notch">Reject interfering tone (notch)</label>
       <label>Notch tone (Hz)<input type="range" min="100" max="4000" step="10" data-setting="notchHz"><output data-value="notchHz"></output></label>
       <label>Notch width (Hz)<input type="range" min="10" max="500" step="10" data-setting="notchWidth"><output data-value="notchWidth"></output></label>
-      <label>Playback level<input type="range" min="0" max="0.5" step="0.01" data-setting="volume"><output data-value="volume"></output></label>
+      <label>Playback level<input type="range" min="0" max="1.0" step="0.01" data-setting="volume"><output data-value="volume"></output></label>
       </div><p role="status">Start listening above, then enable playback.</p>
       <p>Try a 700 Hz station tone and 100–250 Hz bandwidth for CW. Narrow filters can ring and soften fast Morse. Bypass compares with the original audio at the same playback level.</p></details>`;
     for (const input of root.querySelectorAll('[data-setting]')) {
