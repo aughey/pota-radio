@@ -71,6 +71,13 @@ const NEARBY_PROGRAMS: &[&str] = &[
 ];
 
 impl Spot {
+    pub fn same_station(&self, other: &Self) -> bool {
+        self.activator.eq_ignore_ascii_case(&other.activator)
+            && self.reference == other.reference
+            && self.hz() == other.hz()
+            && self.mode.eq_ignore_ascii_case(&other.mode)
+    }
+
     pub fn matches_region(&self, region: &str) -> bool {
         region == "world"
             || (region == "nearby"
@@ -218,6 +225,29 @@ pub fn worked(contacts: &[Contact], spot: &Spot, day: &str) -> bool {
     })
 }
 
+pub fn sort_spots_by_frequency(spots: &mut [Spot]) {
+    spots.sort_by_cached_key(|spot| {
+        (
+            spot.hz().unwrap_or(u64::MAX),
+            spot.activator.to_uppercase(),
+            spot.reference.clone(),
+            spot.mode.to_uppercase(),
+            spot.spot_id,
+        )
+    });
+}
+
+pub fn latest_station_report<'a>(spots: &'a [Spot], selected: &Spot) -> Option<&'a Spot> {
+    spots
+        .iter()
+        .filter(|spot| spot.same_station(selected))
+        .max_by(|a, b| {
+            a.spot_time
+                .cmp(&b.spot_time)
+                .then(a.spot_id.cmp(&b.spot_id))
+        })
+}
+
 pub fn next_unworked(
     stations: &[Spot],
     selected: Option<&Spot>,
@@ -234,12 +264,7 @@ pub fn next_unworked(
             .position(|spot| spot.spot_id == selected.spot_id)
             .or_else(|| {
                 // A new spot report can replace the selected station's report ID.
-                stations.iter().position(|spot| {
-                    spot.activator.eq_ignore_ascii_case(&selected.activator)
-                        && spot.reference == selected.reference
-                        && spot.hz() == selected.hz()
-                        && spot.mode.eq_ignore_ascii_case(&selected.mode)
-                })
+                stations.iter().position(|spot| spot.same_station(selected))
             })
     });
     (1..=stations.len())
@@ -426,6 +451,43 @@ mod tests {
             ..contact()
         }
     }
+    #[test]
+    fn frequency_order_is_numeric_and_stable_across_feed_reordering() {
+        let mut stations = navigation_spots();
+        stations[0].frequency = "9000".into();
+        stations[1].frequency = "10000".into();
+        stations[2].frequency = "invalid".into();
+        sort_spots_by_frequency(&mut stations);
+        let expected: Vec<_> = stations.iter().map(|spot| spot.spot_id).collect();
+        assert_eq!(expected, vec![0, 1, 3, 4, 5, 6, 2]);
+        stations.reverse();
+        sort_spots_by_frequency(&mut stations);
+        assert_eq!(
+            stations.iter().map(|spot| spot.spot_id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
+    fn refreshed_report_preserves_the_selected_station_and_navigation() {
+        let mut stations = navigation_spots();
+        let selected = stations[3].clone();
+        stations[3].spot_id = 999;
+        stations[3].spot_time = "2026-12-16T19:05:00".into();
+        stations[3].activator = stations[3].activator.to_lowercase();
+        stations.reverse();
+        sort_spots_by_frequency(&mut stations);
+        let current = latest_station_report(&stations, &selected).unwrap();
+        assert_eq!(current.spot_id, 999);
+        assert!(current.same_station(&selected));
+        let next = next_unworked(&stations, Some(current), &[], "2026-12-16", true).unwrap();
+        assert_eq!(stations[next].activator, "K4ABC");
+        assert!(latest_station_report(&[], &selected).is_none());
+        let mut different_band = selected.clone();
+        different_band.frequency = "7030".into();
+        assert!(latest_station_report(&[different_band], &selected).is_none());
+    }
+
     #[test]
     fn navigation_skips_worked_rows_before_wrapping_in_both_directions() {
         let stations = navigation_spots();

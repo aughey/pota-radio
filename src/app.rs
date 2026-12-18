@@ -532,7 +532,15 @@ pub fn App() -> impl IntoView {
                     .map_err(|e| e.to_string())
             });
             match result {
-                Ok(data) => {
+                Ok(mut data) => {
+                    domain::sort_spots_by_frequency(&mut data);
+                    // Refresh the report without selecting again: preserve the form and dial.
+                    if let Some(current) = selected.get_untracked()
+                        && let Some(latest) = domain::latest_station_report(&data, &current)
+                        && *latest != current
+                    {
+                        selected.set(Some(latest.clone()));
+                    }
                     spots.set(data);
                     last_refresh.set(Some(b::now()));
                     feed_error.set(String::new());
