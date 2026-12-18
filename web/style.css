@@ -1409,6 +1409,9 @@ td { padding-top: 10px; padding-bottom: 10px; }
   transform: rotate(45deg);
 }
 .selected-station-card strong { font: 600 19px var(--mono); }
+.selected-station-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 8px; }
+.selected-station-card-frequency { font: 12px var(--mono); white-space: nowrap; }
+.selected-station-card-frequency:empty { display: none; }
 .selected-station-card-name { font-size: 12px; line-height: 1.35; }
 .selected-station-card-age { font: 10px var(--mono); color: #526f89; }
 
