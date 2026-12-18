@@ -210,11 +210,16 @@ impl Radio {
 }
 
 #[component]
-fn FloatingPane(id: &'static str, title: &'static str, children: Children) -> impl IntoView {
+fn FloatingPane(
+    id: &'static str,
+    title: &'static str,
+    children: Children,
+    #[prop(optional)] summary: Option<Signal<String>>,
+) -> impl IntoView {
     view! {
         <section class="floating-pane" id=id aria-label=title>
             <header class="pane-header">
-                <button class="pane-drag" aria-label=format!("Move {title}") title="Drag to move · arrow keys to reposition"><span class="drag-grip">"⠿"</span>{title}</button>
+                <button class="pane-drag" aria-label=format!("Move {title}") title="Drag to move · arrow keys to reposition"><span class="drag-grip">"⠿"</span>{title}<span>{move || summary.map(|value| value.get())}</span></button>
                 <button class="pane-toggle" aria-controls=format!("{id}-body") aria-expanded="true" aria-label=format!("Collapse {title}")>"−"</button>
             </header>
             <div class="pane-body" id=format!("{id}-body")>{children()}</div>
@@ -369,6 +374,16 @@ pub fn App() -> impl IntoView {
         clock.get();
         b::utc()[..10].to_string()
     };
+    let daily_contacts = Memo::new(move |_| {
+        let day = today();
+        contacts.with(|log| {
+            log.iter()
+                .filter(|contact| contact.utc.starts_with(&day))
+                .count()
+        })
+    });
+    let daily_contact_summary =
+        Signal::derive(move || format!("{} today (UTC)", daily_contacts.get()));
     Effect::new(move |_| {
         let call = if activating.get() {
             let call = caller.get().trim().to_uppercase();
@@ -1082,7 +1097,7 @@ pub fn App() -> impl IntoView {
 
                 </div>
 
-                <FloatingPane id="log-pane" title="Contact log"><section class="log-panel"><div class="log-heading"><h2>"Contact log"<span>{move || contacts.get().len()}</span></h2><div><button class="secondary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station-backup.json", &serde_json::to_string_pretty(&contacts.get_untracked()).unwrap())>"Backup JSON"</button><button class="primary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station.adi", &domain::adif(&contacts.get_untracked()))>"↓ Export ADIF"</button></div></div><p class="fine-print log-help">"ADIF includes UTC, frequency, band, mode, reports, power, grids and your role’s POTA park reference. Import it into QRZ or your preferred logger. QRZ upload and POTA submission are not automatic."</p><div class="log-scroll"><table><thead><tr><th>"UTC"</th><th>"CALLSIGN"</th><th>"PARK"</th><th>"MHz"</th><th>"MODE"</th><th>"POWER"</th><th>"GRID"</th><th>"ROLE"</th><th>"SENT / RCVD"</th><th>"NOTES"</th></tr></thead><tbody><For each=move || contacts.get() key=|c| c.id.clone() children=|c| view! { <tr><td>{c.utc.replace('T', " ").get(..19).unwrap_or("").to_string()}</td><td><strong>{c.call}</strong></td><td><span title=c.park_name>{c.park}</span></td><td class="frequency">{mhz(c.hz)}</td><td>{c.mode}</td><td>{c.power_watts.map(|w| format!("{w} W")).unwrap_or_default()}</td><td>{c.grid}</td><td>{if c.activator { "Activator" } else { "Hunter" }}</td><td>{format!("{} / {}", c.rst_sent, c.rst_received)}</td><td>{c.notes}</td></tr> }/></tbody></table></div><Show when=move || contacts.get().is_empty()><div class="empty-state"><strong>"Your first park is waiting."</strong><p>"Select an activator on the map and log your completed exchange."</p><button class="secondary" data-pane-target="spots-pane">"Find a station →"</button></div></Show></section></FloatingPane>
+                <FloatingPane id="log-pane" title="Contact log" summary=daily_contact_summary><section class="log-panel"><div class="log-heading"><h2>"Contact log"<span>{move || daily_contact_summary.get()}</span></h2><div><button class="secondary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station-backup.json", &serde_json::to_string_pretty(&contacts.get_untracked()).unwrap())>"Backup JSON"</button><button class="primary" disabled=move || contacts.get().is_empty() on:click=move |_| b::download("field-station.adi", &domain::adif(&contacts.get_untracked()))>"↓ Export ADIF"</button></div></div><p class="fine-print log-help">"ADIF includes UTC, frequency, band, mode, reports, power, grids and your role’s POTA park reference. Import it into QRZ or your preferred logger. QRZ upload and POTA submission are not automatic."</p><div class="log-scroll"><table><thead><tr><th>"UTC"</th><th>"CALLSIGN"</th><th>"PARK"</th><th>"MHz"</th><th>"MODE"</th><th>"POWER"</th><th>"GRID"</th><th>"ROLE"</th><th>"SENT / RCVD"</th><th>"NOTES"</th></tr></thead><tbody><For each=move || contacts.get() key=|c| c.id.clone() children=|c| view! { <tr><td>{c.utc.replace('T', " ").get(..19).unwrap_or("").to_string()}</td><td><strong>{c.call}</strong></td><td><span title=c.park_name>{c.park}</span></td><td class="frequency">{mhz(c.hz)}</td><td>{c.mode}</td><td>{c.power_watts.map(|w| format!("{w} W")).unwrap_or_default()}</td><td>{c.grid}</td><td>{if c.activator { "Activator" } else { "Hunter" }}</td><td>{format!("{} / {}", c.rst_sent, c.rst_received)}</td><td>{c.notes}</td></tr> }/></tbody></table></div><Show when=move || contacts.get().is_empty()><div class="empty-state"><strong>"Your first park is waiting."</strong><p>"Select an activator on the map and log your completed exchange."</p><button class="secondary" data-pane-target="spots-pane">"Find a station →"</button></div></Show></section></FloatingPane>
             </main>
         </div>
     }
