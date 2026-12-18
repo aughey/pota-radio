@@ -307,6 +307,32 @@ pub fn App() -> impl IntoView {
     let activating = Memo::new(move |_| settings.get().activator);
     let caller_grid = RwSignal::new(String::new());
     let caller = RwSignal::new(String::new());
+    // Preserve save confirmation while the activator form is ready for its next caller.
+    let last_logged_caller = RwSignal::new(String::new());
+    let previously_contacted = Memo::new(move |_| {
+        clock.get();
+        let day = b::utc()[..10].to_string();
+        let call = if activating.get() {
+            let entered = caller.get();
+            if entered.is_empty() {
+                last_logged_caller.get()
+            } else {
+                entered
+            }
+        } else {
+            selected
+                .get()
+                .map(|spot| spot.activator)
+                .unwrap_or_default()
+        };
+        (!call.is_empty()
+            && contacts.with(|log| {
+                log.iter().any(|contact| {
+                    contact.call.eq_ignore_ascii_case(&call) && contact.utc.starts_with(&day)
+                })
+            }))
+        .then_some(call)
+    });
     let manual_frequency = RwSignal::new(String::new());
     let manual_mode = RwSignal::new("CW".to_string());
     let saving = RwSignal::new(false);
@@ -820,6 +846,7 @@ pub fn App() -> impl IntoView {
                             notice.set(format!("Saved {contact_call} / {park} to your local log"));
                             saved = true;
                             if activating {
+                                last_logged_caller.set(contact_call.clone());
                                 caller.set(String::new());
                                 notes.set(String::new());
                             }
@@ -973,13 +1000,16 @@ pub fn App() -> impl IntoView {
                     </section>
 
                     </FloatingPane>
-                    <FloatingPane id="logging-pane" title="Log contact"><aside class="station-sidebar">
+                    <FloatingPane id="logging-pane" title="Log contact"><aside class="station-sidebar" class:previously-contacted=move || previously_contacted.get().is_some()>
+                        <Show when=move || previously_contacted.get().is_some()>
+                            <p class="contact-history" role="status">{move || previously_contacted.get().map(|call| format!("✓ Logged today (UTC) · {call}"))}</p>
+                        </Show>
                         <section class="selected-panel">
-                            <label>"Operating role"<select aria-label="Operating role" disabled=move || saving.get() prop:value=move || if settings.get().activator { "activator" } else { "hunter" } on:change=move |e| { settings.update(|s| s.activator = event_target_value(&e) == "activator"); notes.set(String::new()); }><option value="hunter">"Hunter"</option><option value="activator">"Activator"</option></select></label>
+                            <label>"Operating role"<select aria-label="Operating role" disabled=move || saving.get() prop:value=move || if settings.get().activator { "activator" } else { "hunter" } on:change=move |e| { settings.update(|s| s.activator = event_target_value(&e) == "activator"); last_logged_caller.set(String::new()); notes.set(String::new()); }><option value="hunter">"Hunter"</option><option value="activator">"Activator"</option></select></label>
                             <Show when=move || settings.get().activator>
                                 <label>"Your activation park"<input placeholder="US-1234" maxlength="20" prop:value=move || settings.get().activation_park on:input=move |e| settings.update(|s| s.activation_park = event_target_value(&e).trim().to_uppercase())/></label>
                                 <label>"Activation grid"<input placeholder="EM48ss" maxlength="8" prop:value=move || settings.get().activation_grid on:input=move |e| settings.update(|s| s.activation_grid = event_target_value(&e).trim().to_uppercase())/></label>
-                                <label>"Caller callsign"<input node_ref=caller_input aria-label="Caller callsign" autocomplete="off" spellcheck="false" maxlength="20" disabled=move || saving.get() prop:value=move || caller.get() on:input=move |e| { operator.set(None); caller_grid.set(String::new()); caller.set(event_target_value(&e).trim().to_uppercase()); } on:keydown=move |e| { if e.key() == "Enter" { e.prevent_default(); if let Some(input) = sent_input.get() { let _ = input.focus(); input.select(); } } }/></label>
+                                <label>"Caller callsign"<input node_ref=caller_input aria-label="Caller callsign" autocomplete="off" spellcheck="false" maxlength="20" disabled=move || saving.get() prop:value=move || caller.get() on:input=move |e| { operator.set(None); caller_grid.set(String::new()); last_logged_caller.set(String::new()); caller.set(event_target_value(&e).trim().to_uppercase()); } on:keydown=move |e| { if e.key() == "Enter" { e.prevent_default(); if let Some(input) = sent_input.get() { let _ = input.focus(); input.select(); } } }/></label>
                                 <div class="operator-lookup"><p role="status">{move || lookup_status.get()}</p>{move || operator.get().map(|info| view! { <div><strong>{info.name}</strong><p>{info.qth}</p><p>{format!("Home grid: {}", info.home_grid)}</p><small>"Home-call record / "<a href=info.source_url target="_blank" rel="noreferrer">{info.source}</a></small></div> })}</div>
                                 <label>"Caller grid (optional)"<input aria-label="Caller grid (optional)" placeholder="Lookup grid or enter received grid" maxlength="8" prop:value=move || caller_grid.get() on:input=move |e| caller_grid.set(event_target_value(&e).trim().to_uppercase())/></label>
                                 <a href=move || format!("https://www.qrz.com/db/{}", caller.get()) target="_blank" rel="noreferrer">"QRZ profile"</a>

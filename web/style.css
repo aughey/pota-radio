@@ -1273,6 +1273,20 @@ main { padding: 0; max-width: none; margin: 0; }
 #spots-pane.collapsed, #log-pane.collapsed { width: 310px; }
 .decoder-panel, .hunt-panel, .log-panel, .station-sidebar, .selected-panel, .contact-panel, .radio-panel { border: 0; border-radius: 0; box-shadow: none; }
 .station-sidebar { display: block; }
+.station-sidebar.previously-contacted {
+  background: repeating-linear-gradient(135deg, #fff 0 8px, #e1f2e5 8px 16px);
+}
+.previously-contacted > .selected-panel,
+.previously-contacted > .contact-panel { background: transparent; }
+.contact-history {
+  margin: 0;
+  padding: 10px 14px;
+  color: #215d35;
+  background: #effaf2;
+  border-bottom: 1px solid #a8d5b4;
+  font-size: 12px;
+  font-weight: 700;
+}
 .selected-panel { border-bottom: 1px solid var(--line); }
 .selected-panel .section-label { display: none; }
 .selection-empty { padding: 18px 22px; text-align: left; }
