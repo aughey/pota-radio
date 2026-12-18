@@ -678,6 +678,12 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| {
+        if decoder_loaded.get() {
+            b::mount_audio_monitor();
+        }
+    });
+
+    Effect::new(move |_| {
         decoded.track();
         pending.track();
         if decoder_loaded.get() {
@@ -967,7 +973,7 @@ pub fn App() -> impl IntoView {
                             });
                         }>{move || if audio_busy.get() { "Working…" } else if audio_active.get() { "Stop listening" } else { "Start listening" }}</button>
                         <button class="secondary" disabled=move || decoded.get().is_empty() on:click=move |_| { let copy = format!("{}{}", decoded.get_untracked(), pending.get_untracked()); notes.update(|text| { if !text.is_empty() { text.push('\n'); } text.push_str(&copy); }); notice.set("Decoded text added to contact notes".into()); }>"Add to contact notes"</button>
-                    </div><div class="cw-transcript" role="log" aria-label="Decoded Morse text"><span>{move || decoded.get()}</span><span class="pending-copy">{move || pending.get()}</span><Show when=move || decoded.get().is_empty() && pending.get().is_empty()><span class="transcript-placeholder">"Decoded text will appear here…"</span></Show></div><p class="cw-status" role="status"><span class="status-dot" class:connected=move || audio_active.get()></span>{move || decoder_status.get()}</p><p class="cw-help">"Tune your sidetone to 400–1200 Hz. First load is about 26 MB. Listening continues in other tabs and windows. Stop releases the audio input. Closing releases the model. Pending text is provisional."</p></Show></section>
+                    </div><div id="audio-monitor"></div><div class="cw-transcript" role="log" aria-label="Decoded Morse text"><span>{move || decoded.get()}</span><span class="pending-copy">{move || pending.get()}</span><Show when=move || decoded.get().is_empty() && pending.get().is_empty()><span class="transcript-placeholder">"Decoded text will appear here…"</span></Show></div><p class="cw-status" role="status"><span class="status-dot" class:connected=move || audio_active.get()></span>{move || decoder_status.get()}</p><p class="cw-help">"Tune your sidetone to 400–1200 Hz. First load is about 26 MB. Listening continues in other tabs and windows. Stop releases the audio input. Closing releases the model. Pending text is provisional."</p></Show></section>
 
                     </FloatingPane>
                     <FloatingPane id="spots-pane" title="Live activators"><section class="hunt-panel">

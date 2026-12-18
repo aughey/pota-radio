@@ -1434,3 +1434,17 @@ td { padding-top: 10px; padding-bottom: 10px; }
 .selected-panel > label { display: flex; flex-direction: column; gap: 4px; }
 .selected-panel > a { display: inline-block; margin: 0 14px 8px; }
 .contact-panel > label:not(.notes-label) { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+
+.audio-monitor { margin: 10px 0; padding: 10px; border: 1px solid #91a8b4; border-radius: 5px; }
+.audio-monitor summary { cursor: pointer; font-weight: 600; }
+.audio-monitor p { font-size: 11px; line-height: 1.5; margin: 8px 0; }
+.audio-monitor label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+.audio-monitor select { width: 100%; }
+.monitor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.monitor-filters { display: grid; gap: 7px; }
+.monitor-filters label { display: grid; grid-template-columns: 140px minmax(70px, 1fr) 45px; }
+.monitor-filters label:has(input[type=checkbox]) { display: flex; }
+.audio-monitor input[type=checkbox] { width: auto; }
+.audio-monitor input[type=range] { width: 100%; padding: 0; min-width: 0; }
+.audio-monitor output { text-align: right; font-family: var(--mono); }
+@media (max-width: 500px) { .monitor-filters label { grid-template-columns: 110px minmax(40px, 1fr) 40px; } }

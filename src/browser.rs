@@ -1,7 +1,23 @@
 use wasm_bindgen::prelude::*;
+// Keep the pinned crate as the source of build-exported CW runtime/model assets.
+use morse_decoder as _;
 
 #[wasm_bindgen(module = "/src/bridge.js")]
 extern "C" {
+    #[wasm_bindgen(js_name = mountAudioMonitor)]
+    pub fn mount_audio_monitor();
+    #[wasm_bindgen(js_name = initDecoder)]
+    pub fn init_decoder(callback: &js_sys::Function);
+    #[wasm_bindgen(catch, js_name = mountDecoder)]
+    pub async fn mount_decoder() -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = clearDecoder)]
+    pub fn clear_decoder();
+    #[wasm_bindgen(catch, js_name = startAudio)]
+    pub async fn start_audio(device: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_name = stopAudio)]
+    pub async fn stop_audio() -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = stopDecoder)]
+    pub fn stop_decoder();
     #[wasm_bindgen(js_name = showContactMap)]
     pub fn show_contact_map(json: &str, enabled: bool);
     #[wasm_bindgen(catch, js_name = lookupCallsign)]
@@ -58,9 +74,6 @@ pub fn now() -> f64 {
     js_sys::Date::now()
 }
 
-pub use morse_decoder::browser::{
-    clear_decoder, init_decoder, mount_decoder, start_audio, stop_audio, stop_decoder,
-};
 pub use radio_comms::browser::{
     choose_different_radio_port, connect_serial, disconnect_serial, radio_port_warning, read_radio,
     serial_open, serial_supported, transaction,

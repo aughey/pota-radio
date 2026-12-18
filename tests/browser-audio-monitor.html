@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Audio monitor verification</title>
+<pre id="results">Running offline audio checks…</pre>
+<div id="audio-monitor"></div>
+<script type="module">
+import { createFilterGraph, createMonitor, mountAudioMonitor, resetMonitor, updateMonitorDevices } from '/__qa/audio-monitor.js';
+const report = document.getElementById('results');
+const results = [];
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+  results.push(`PASS ${message}`);
+}
+async function render(options, { playing = true, rate = 48000, tones = [700, 1000], update } = {}) {
+  const context = new OfflineAudioContext(1, rate, rate);
+  const buffer = context.createBuffer(1, rate, rate);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++)
+    samples[i] = tones.reduce((sum, hz) => sum + 0.2 * Math.sin(2 * Math.PI * hz * i / rate), 0);
+  const source = context.createBufferSource(); source.buffer = buffer;
+  const graph = createFilterGraph(context, source);
+  graph.play(playing); graph.update(options); source.start();
+  if (update) {
+    context.suspend(0.5).then(() => { graph.update(update); context.resume(); });
+  }
+  return { samples: (await context.startRendering()).getChannelData(0), rate };
+}
+function amplitude({ samples, rate }, hz, start = 0.7, end = 0.95) {
+  let sin = 0, cos = 0;
+  const first = Math.round(start * rate), last = Math.round(end * rate);
+  for (let i = first; i < last; i++) {
+    sin += samples[i] * Math.sin(2 * Math.PI * hz * i / rate);
+    cos += samples[i] * Math.cos(2 * Math.PI * hz * i / rate);
+  }
+  return 2 * Math.hypot(sin, cos) / (last - first);
+}
+try {
+  for (const rate of [44100, 48000]) {
+    const band = await render({ center: 700, bandwidth: 200 }, { rate });
+    const ratio = amplitude(band, 700) / amplitude(band, 1000);
+    check(ratio > Math.sqrt(10), `${rate} Hz: CW passband rejects 1000 Hz by ${(20 * Math.log10(ratio)).toFixed(1)} dB relative to 700 Hz`);
+    const notch = await render({ bandpass: false, notch: true, notchHz: 1000, notchWidth: 50 }, { rate });
+    check(amplitude(notch, 1000) < amplitude(notch, 700) / 100, `${rate} Hz: notch rejects its target by >40 dB`);
+    const bypass = await render({ bypass: true, notch: true }, { rate });
+    check(Math.abs(amplitude(bypass, 700) - 0.03) < 0.0001 && Math.abs(amplitude(bypass, 1000) - 0.03) < 0.0001, `${rate} Hz: bypass preserves both tones at the chosen level`);
+  }
+  const muted = await render({}, { playing: false });
+  check(muted.samples.every(value => value === 0), 'New capture is silent before explicit playback');
+  const live = await render({ center: 700, bandwidth: 100 }, { update: { center: 1000, bandwidth: 100 } });
+  check(amplitude(live, 700, 0.25, 0.45) > amplitude(live, 1000, 0.25, 0.45) * 10 && amplitude(live, 1000) > amplitude(live, 700) * 10, 'Live retuning changes the selected station without rebuilding capture');
+  check(live.samples.every(Number.isFinite), 'Retuning produces finite output');
+  mountAudioMonitor(); await new Promise(requestAnimationFrame);
+  const root = document.getElementById('audio-monitor');
+  const button = root.querySelector('[data-play]');
+  const output = root.querySelector('[data-output]');
+  check(button.disabled, 'Playback is disabled without capture');
+  const offline = new OfflineAudioContext(1, 48000, 48000);
+  const source = offline.createBufferSource();
+  let sink, rejectSink = true, releaseSink;
+  const mockContext = {
+    currentTime: 0, baseLatency: 0.01, sampleRate: 48000, destination: offline.destination,
+    createGain: () => offline.createGain(), createBiquadFilter: () => offline.createBiquadFilter(),
+    resume: async () => {},
+    setSinkId: async id => { sink = id; if (rejectSink) throw new Error('Output denied'); },
+  };
+  let capture = createMonitor(mockContext, source);
+  updateMonitorDevices([{ kind: 'audiooutput', deviceId: 'headphones', label: 'Test headphones' }]);
+  output.value = 'headphones'; output.dispatchEvent(new Event('change'));
+  button.click(); await new Promise(resolve => setTimeout(resolve, 0));
+  check(sink === 'headphones' && button.textContent === 'Play received audio' && root.textContent.includes('Output denied'), 'Output permission failure leaves playback muted and reports the error');
+  rejectSink = false;
+  button.click(); await new Promise(resolve => setTimeout(resolve, 0));
+  check(button.textContent === 'Mute playback' && output.disabled, 'Explicit playback uses the selected output and locks selection until muted');
+  updateMonitorDevices([]);
+  check(button.textContent === 'Play received audio' && root.textContent.includes('Output disconnected'), 'Removing the selected output mutes playback');
+  mockContext.setSinkId = () => new Promise(resolve => { releaseSink = resolve; });
+  button.click(); capture.dispose(); resetMonitor(); releaseSink();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  check(button.disabled && button.textContent === 'Play received audio', 'Stopping while output selection is pending cannot resurrect playback');
+  capture = createMonitor(mockContext, source);
+  check(button.textContent === 'Play received audio' && !button.disabled, 'A fresh capture starts muted');
+  capture.dispose(); resetMonitor();
+  report.textContent = results.join('\n') + '\nALL PASSED';
+  document.documentElement.dataset.result = 'passed';
+} catch (error) {
+  report.textContent = results.join('\n') + '\nFAIL ' + error.stack;
+  document.documentElement.dataset.result = 'failed';
+}
+</script>

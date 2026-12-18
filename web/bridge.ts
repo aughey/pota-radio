@@ -1,4 +1,5 @@
 import { initPaneLayout } from "./pane-layout.js";
+export { initDecoder, mountDecoder, clearDecoder, startAudio, stopAudio, stopDecoder, mountAudioMonitor } from './cw-audio.js';
 import { stationPathLayer, updateStationPath, contactLayer, updateContactMap } from "./station-map";
 import { initSelectedStationCard, updateSelectedStationCard } from "./selected-station-card";
 import { createSpotLayer } from "./spot-layer.js";

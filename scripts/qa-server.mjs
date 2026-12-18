@@ -3,6 +3,11 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 const root = resolve("dist");
+const qaFiles = {
+  '/__qa/cw': resolve('tests/browser-cw.html'),
+  '/__qa/audio': resolve('tests/browser-audio-monitor.html'),
+  '/__qa/audio-monitor.js': resolve('web/audio-monitor.js'),
+};
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -13,13 +18,10 @@ const types = {
 };
 createServer(async (request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
-  const file =
-    path === "/__qa/cw"
-      ? resolve("tests/browser-cw.html")
-      : resolve(root, "." + (path === "/" ? "/index.html" : path));
+  const file = qaFiles[path] || resolve(root, "." + (path === "/" ? "/index.html" : path));
   if (
     !file.startsWith(root + "\\") &&
-    file !== resolve("tests/browser-cw.html")
+    !Object.values(qaFiles).includes(file)
   ) {
     response.writeHead(403).end();
     return;
@@ -33,4 +35,6 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404).end();
   }
-}).listen(8082, "127.0.0.1", () => console.log("QA http://127.0.0.1:8082"));
+}).listen(Number(process.env.QA_PORT || 8082), "127.0.0.1", function () {
+  console.log(`QA http://127.0.0.1:${this.address().port}`);
+});

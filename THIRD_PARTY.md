@@ -10,6 +10,11 @@ CW computation, browser capture, worker, model and ONNX runtime now come from
 [aughey/morse-decoder](https://github.com/aughey/morse-decoder).
 `Cargo.toml` and `Cargo.lock` identify the exact source revisions.
 
+The experimental `web/cw-audio.js` capture controller is adapted from
+`morse-decoder` revision `0ec391f457eefdf74e62b65fd25cf1a517a4bb51`,
+under GPL-3.0-or-later. It adds the app's playback branch to the shared input;
+the worker, worklet, inference engine and models remain pinned crate assets.
+
 Both crates retain GPL-3.0-or-later licensing and upstream provenance in their
 THIRD_PARTY.md files. The decoder retains the MIT DeepCW model/core license,
 ONNX Runtime license and third-party notices alongside the assets. The app's

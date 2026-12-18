@@ -211,6 +211,44 @@ Closing the decoder also terminates its worker. Stopping may omit pending final
 characters. Audio is processed locally and is not uploaded. Add decoded copy to
 contact notes with the provided button, then review it before logging.
 
+### Experimental filtered playback
+
+The CW desk includes an experimental audio monitor. Open the decoder and start
+listening, select a **Playback output**,
+then press **Play received audio**. Each new capture session starts muted.
+Use headphones or a receive-only sound device; selecting a radio's transmit
+audio device can send received audio back into its transmit audio path.
+
+Enable **Isolate station** and set the station's audible tone (initially 700 Hz)
+and approximate bandwidth (initially 200 Hz). Two cascaded Web Audio bandpass
+sections suppress nearby stations. Enable the optional notch and tune its tone
+and width to reject an interferer. Either filter can operate alone. **Bypass
+filters** compares with the original audio, keeping the same playback level.
+Controls update live with short parameter ramps. Very narrow filters can ring
+and blur fast CW; stations sharing the same audio tone cannot be separated.
+
+The single captured input branches to the existing unfiltered CW worklet and
+to a native Web Audio filter/output graph. Playback does not wait for decoder
+inference or its 2048-sample messaging chunks. The context requests interactive
+latency; actual delay includes OS/input/output buffering and must be evaluated
+with your hardware. The displayed latency is only the browser's output estimate.
+Choose a specific output in browsers supporting `AudioContext.setSinkId`
+(current desktop Chrome/Edge); other browsers can use the system default.
+Output selection errors leave playback muted. Mute playback keeps decoding;
+Stop listening, Close decoder and leaving the page release capture and playback.
+Input or decoder failure also stops playback. Settings are session-only.
+
+Verification (2026-12-18): `cargo test` passed 13 app tests, `npm test` passed
+22 tests including capture/cleanup/cancellation checks, and the production build
+passed. The browser audio check passed 15 checks using real offline Web Audio
+rendering and simulated output-device selection/failures. At 44.1/48 kHz, the
+default passband attenuated a 1000 Hz interferer by 11.4 dB relative to the
+selected 700 Hz tone; the notch exceeded 40 dB rejection at its center.
+These checks do not establish physical latency, output permissions/routing or
+on-air audio quality. After building, run `node scripts/qa-server.mjs` and open
+`http://127.0.0.1:8082/__qa/audio` to repeat them without microphone access or
+audible playback. Set `QA_PORT` if that local port is already occupied.
+
 ## Contact log
 
 Selecting an activator, or entering a caller in Activator mode, automatically looks up the operator using the free HamDB
