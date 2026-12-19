@@ -11,9 +11,10 @@ export function createContactLayer() {
   const layer = new VectorLayer({ source, zIndex: 6 });
   let previousKey = "";
   function update(contacts, now = Date.now()) {
+    const startOfDay = new Date(now).setUTCHours(0, 0, 0, 0);
     const recent = contacts.filter(contact => {
-      const age = now - Date.parse(contact.utc);
-      return age >= 0 && age < 24 * 60 * 60 * 1000;
+      const timestamp = Date.parse(contact.utc);
+      return timestamp >= startOfDay && timestamp <= now;
     });
     const key = JSON.stringify(recent);
     if (key === previousKey) return;
